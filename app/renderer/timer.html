@@ -174,7 +174,20 @@ const COL = { active: 'var(--green)', idle: 'var(--yellow)', away: 'var(--red)' 
 const PRESETS = ['Importing', 'Syncing', 'Cutting', 'Sound', 'Colour', 'Graphics', 'Captions', 'Exporting', 'Revisions'];
 const MAXV = [999, 59, 59], ROW_H = 26, STRIP_H = 41;
 const $ = (id) => document.getElementById(id);
-const setHtml = (el, html) => { if (el._html !== html) { el._html = html; el.innerHTML = html; } };   // only when it changed, so clicks land
+// Redraws only what changed. When only the text differs (a running time), the text is changed in place, so the
+// elements under the mouse stay the same ones and clicks and double-clicks land while the numbers keep running.
+const tpl = document.createElement('template');
+const patchText = (a, b) => {
+  for (let x = a.firstChild, y = b.firstChild; x && y; x = x.nextSibling, y = y.nextSibling) {
+    if (x.nodeType === 3) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; } else patchText(x, y);
+  }
+};
+const setHtml = (el, html) => {
+  if (el._html === html) return;
+  const shape = html.replace(/(^|>)[^<]*(?=<|$)/g, '$1');
+  if (el._shape === shape) { tpl.innerHTML = html; patchText(el, tpl.content); } else el.innerHTML = html;
+  el._html = html; el._shape = shape;
+};
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const p2 = (n) => String(n).padStart(2, '0');
 const hms = (sec) => { const s = Math.floor(Math.max(0, sec)); return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60]; };
@@ -184,8 +197,7 @@ let snap = null, look = { hundredths: true, always_hours: false, bars: true, pre
 let view = localStorage.getItem('wtView') || 'active';
 let edit = null;      // typing a time: { key, f:[h,m,s], orig, sel, fresh, n }
 let naming = null;    // renaming: { el, target, before }
-let clockClick = null, toggledAt = 0;   // a single click on the clock waits a moment, in case it's a double-click
-let holdUntil = 0;    // right after a click the times aren't redrawn for a moment, so a double-click lands on the part you clicked
+let toggledAt = 0;   // when the clock was last clicked (a double-click undoes that click)
 
 const darkOS = matchMedia('(prefers-color-scheme: dark)');
 let lookKey = '';
@@ -316,7 +328,6 @@ function commitName(cancel) {
 // ---- picture
 function paint() {
   const now = Date.now() / 1000;
-  if (Date.now() < holdUntil && !edit) return;
   if (!snap) return;
   const live = now - snap.updated < 10;
   const state = live ? snap.state : null;
@@ -427,7 +438,6 @@ $('name').addEventListener('input', setHover);
 // ---- dragging the timer anywhere that isn't a button, a box or something you're editing
 let press = null, dragged = false;
 document.addEventListener('mousedown', (e) => {
-  holdUntil = Date.now() + 600;
   if (e.button !== 0) return;
   if (!e.target.closest('#menu')) closeMenu();
   if (e.target.closest('input, button, .winbtns, .tools, #menu, [contenteditable="true"]') || edit) return;
@@ -531,12 +541,12 @@ $('menu').addEventListener('click', (e) => {
 
 function addSegment(at) {
   send({ cmd: 'insert_seg', i: at, name: 'New segment' });
-  setTimeout(() => { holdUntil = 0; paint(); const el = document.querySelector(`[data-name="${at}"]`); if (el) startName(el, at); }, 120);
+  setTimeout(() => { paint(); const el = document.querySelector(`[data-name="${at}"]`); if (el) startName(el, at); }, 120);
 }
 
 // ---- clicks: one click switches the mode, a double-click on a time part or a name edits it
 let viewBefore = view;
-function setView(v) { view = v; localStorage.setItem('wtView', v); holdUntil = 0; paint(); }   // draw now, not on the next frame
+function setView(v) { view = v; localStorage.setItem('wtView', v); paint(); }   // draw now, not on the next frame
 document.addEventListener('click', (ev) => {
   if (dragged) return;
   const part = ev.target.closest('.p');
@@ -546,14 +556,13 @@ document.addEventListener('click', (ev) => {
     return;
   }
   if (ev.target.closest('#timer')) {           // a click starts or pauses the timer; a double-click edits the time
-    clearTimeout(clockClick);
-    if (ev.detail === 2) {   // a slow double-click: its first click already went out, so undo it (two toggles cancel out)
+    if (ev.detail === 2) {   // a double-click edits: its first click already started/paused it, so undo that
       if (Date.now() - toggledAt < 700) send({ cmd: 'toggle' });
       toggledAt = 0;
       const part = (document.elementFromPoint(ev.clientX, ev.clientY) || ev.target).closest('.p');
       return startEdit(`total:${view}`, part ? +part.dataset.f : 2);
     }
-    if (ev.detail <= 1) clockClick = setTimeout(() => { toggledAt = Date.now(); send({ cmd: 'toggle' }); }, 230);
+    if (ev.detail <= 1) { toggledAt = Date.now(); send({ cmd: 'toggle' }); }   // at once
   }
 });
 document.addEventListener('dblclick', (ev) => {

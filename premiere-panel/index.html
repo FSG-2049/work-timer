@@ -81,20 +81,48 @@ function applyLook() {      // the colours and options picked in the timer's Set
 const PRESETS = ['Importing', 'Syncing', 'Cutting', 'Sound', 'Colour', 'Graphics', 'Captions', 'Exporting', 'Revisions'];
 const MAXV = [999, 59, 59];
 const $ = (id) => document.getElementById(id);
-const setHtml = (el, html) => { if (el._html !== html) { el._html = html; el.innerHTML = html; } };   // only when it changed, so clicks land
+// Redraws only what changed; a running time's text is changed in place, so clicks land while the numbers run.
+const tpl = document.createElement('template');
+const patchText = (a, b) => {
+  for (let x = a.firstChild, y = b.firstChild; x && y; x = x.nextSibling, y = y.nextSibling) {
+    if (x.nodeType === 3) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; } else patchText(x, y);
+  }
+};
+const setHtml = (el, html) => {
+  if (el._html === html) return;
+  const shape = html.replace(/(^|>)[^<]*(?=<|$)/g, '$1');
+  if (el._shape === shape) { tpl.innerHTML = html; patchText(el, tpl.content); } else el.innerHTML = html;
+  el._html = html; el._shape = shape;
+};
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const p2 = (n) => String(n).padStart(2, '0');
 let snap = null, view = localStorage.getItem('wtView') || 'active';
 let edit = null;      // typing a time: { key, target, f:[h,m,s], orig, sel, fresh, n }
 let naming = null;    // renaming: { el, target }
-let holdUntil = 0;    // right after a click the times aren't redrawn for a moment, so a double-click lands on the part you clicked
-document.addEventListener('mousedown', () => { holdUntil = Date.now() + 600; }, true);
 
 function shown(key, now, seg) {  // last saved value + time since, if that's what you're doing now
   const base = (seg || snap.totals)[key] || 0, age = now - snap.updated;
   return base + (snap.state === key && age < 5 ? Math.max(0, age) : 0);
 }
-function read() { try { snap = JSON.parse(fs.readFileSync(LIVE, 'utf8')); applyLook(); } catch (e) { /* mid-write: keep the last one */ } }
+function read() {
+  try {
+    const s = JSON.parse(fs.readFileSync(LIVE, 'utf8'));
+    if (flipAt && s.updated * 1000 < flipAt && Date.now() - flipAt < 2500) return;   // the app hasn't seen your click yet
+    snap = s; applyLook();
+  } catch (e) { /* mid-write: keep the last one */ }
+}
+// A click on the clock shows at once: the app picks the command up within a second, so flip the shown state now.
+let flipAt = 0;
+function flipLocal() {
+  const now = Date.now() / 1000;
+  if (!snap || now - snap.updated > 10) return;
+  const st = snap.state;
+  if (st) { snap.totals[st] = shown(st, now); if (snap.segment) snap.segment[st] = shown(st, now, snap.segment); }
+  snap.updated = now; flipAt = Date.now();
+  if (snap.hold === 'run') Object.assign(snap, { state: null, reason: 'none', hold: null });   // undoing your start
+  else if (st === 'active') Object.assign(snap, { state: null, reason: 'held', hold: 'pause' });
+  else Object.assign(snap, { state: 'active', reason: null, hold: 'run' });
+}
 function send(cmd) { fs.mkdirSync(DATA, { recursive: true }); fs.appendFileSync(CMDS, JSON.stringify(cmd) + '\n'); setTimeout(read, 1200); }
 const hms = (sec) => { const s = Math.floor(Math.max(0, sec)); return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60]; };
 
@@ -196,7 +224,6 @@ function commitName(cancel) {
 // ---- picture
 function paint() {
   const now = Date.now() / 1000;
-  if (Date.now() < holdUntil && !edit) return;
   const live = snap && now - snap.updated < 10;
   $('warn').hidden = !!live;
   const state = live ? snap.state : null;
@@ -241,8 +268,7 @@ function addSegment(at) {
   setTimeout(() => { read(); paint(); const el = document.querySelector(`[data-name="${at}"]`); if (el) startName(el, at); }, 1400);
 }
 
-// ---- clicks: one click switches the mode, a double-click on a time part or a name edits it
-let clickTimer = null;
+// ---- clicks: a click on the clock starts or pauses the timer, a double-click on a time part or a name edits it
 document.addEventListener('click', (ev) => {
   const part = ev.target.closest('.p');
   if (edit) {                                   // while typing a time: click another part of it, or anywhere to keep it
@@ -250,15 +276,11 @@ document.addEventListener('click', (ev) => {
     else commitEdit();
     return;
   }
-  if (ev.target.closest('#timer')) {
-    clearTimeout(clickTimer);
-    clickTimer = setTimeout(() => { toggledAt = Date.now(); send({ cmd: 'toggle' }); }, 260);   // start or pause
-  }
+  if (ev.target.closest('#timer') && ev.detail <= 1) { toggledAt = Date.now(); send({ cmd: 'toggle' }); flipLocal(); }   // start or pause, at once
 });
 let toggledAt = 0;
 document.addEventListener('dblclick', (ev) => {
-  clearTimeout(clickTimer);
-  if (ev.target.closest('#timer') && Date.now() - toggledAt < 700) send({ cmd: 'toggle' });   // a slow double-click: undo its first click
+  if (ev.target.closest('#timer') && Date.now() - toggledAt < 700) { send({ cmd: 'toggle' }); flipLocal(); }   // a double-click edits: undo its first click
   toggledAt = 0;
   getSelection().removeAllRanges();
   const part = ev.target.closest('.p');

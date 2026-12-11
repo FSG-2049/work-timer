@@ -1,7 +1,7 @@
 {
   "name": "work-timer",
   "productName": "Work Timer",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "A speedrun-style work timer for video editors: active, idle and away time per project, with splits, budgets and pay.",
   "main": "src/main.js",
   "author": "FSG-2049",
