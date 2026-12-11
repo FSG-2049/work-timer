@@ -222,6 +222,11 @@ immediately.
 
 See [Your data](#10-your-data).
 
+### About
+
+Your version, **Check for updates**, links to the manual and to report a problem, and where to find me. If Work
+Timer saves you time, **Support on Ko-fi** is there too.
+
 **Reset all** (bottom of Settings) puts every setting back to its default. Click it twice to confirm. Your times and
 splits aren't touched.
 
@@ -292,8 +297,10 @@ swaps it in, so a file is never left half-written.
 
 ## 11. Updates, uninstalling and troubleshooting
 
-**Updates.** The app checks for a new version when it starts and every few hours after that, and downloads it
-quietly. When one is ready, the right-click menu shows **Restart to update**.
+**Updates.** The app checks for a new version when it starts and every 6 hours after that, and downloads it
+quietly. When one is ready, the right-click menu shows **Restart to update**. To check right away, open
+**Settings › About** and click **Check for updates**. If you don't restart, the update installs the next time you
+close the app.
 
 **Uninstalling.** Go to Windows **Settings › Apps › Installed apps › Work Timer › Uninstall**. Your data in
 `Documents\work-timer` is kept. Delete that folder yourself if you want it gone.

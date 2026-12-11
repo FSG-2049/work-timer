@@ -137,7 +137,7 @@ function settingsState() {
     s: settings.s, themes: settingsMod.THEMES, appNames: settingsMod.APP_NAMES, presets: settingsMod.PRESETS,
     startup: { on: app.isPackaged && app.getLoginItemSettings().openAtLogin, available: app.isPackaged },
     data: DATA, defaultData: DEFAULT_DATA, isDefault: path.resolve(DATA).toLowerCase() === path.resolve(DEFAULT_DATA).toLowerCase(),
-    folderLocked: !!process.env.WORK_TIMER_DIR, remote: !tracker, backups: dataMod.backupInfo(DATA), panel: panelState(),
+    folderLocked: !!process.env.WORK_TIMER_DIR, remote: !tracker, backups: dataMod.backupInfo(DATA), panel: panelState(), version: require('../package.json').version, update: updateStatus,
   };
 }
 
@@ -181,28 +181,52 @@ ipcMain.handle('panel:remove', () => {
 });
 
 // ------------------------------------------------------------------ updates
-// Installed copies look for a newer release on GitHub (see "publish" in electron-builder.config.js), download it
-// quietly, and the right-click menu offers "Update ready, restart to install". Running from source never checks.
+// Installed copies look for a newer release on GitHub (see "publish" in electron-builder.config.js) when they start,
+// every 6 hours, and when you click Check for updates in Settings > About. A new version downloads quietly; then the
+// right-click menu and Settings offer a restart. Running from source never checks.
+let autoUpdater = null;
+let updateStatus = { state: 'idle' };   // idle | checking | none | downloading | ready | error | source
 function tellUpdate() {
   if (win && !win.isDestroyed()) win.webContents.send('update', updateReady);
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('update-status', updateStatus);
 }
+const setUpdate = (st) => { updateStatus = st; tellUpdate(); };
 
 function startUpdates() {
-  if (!app.isPackaged || process.env.WT_NO_UPDATE) return;
-  let autoUpdater;
-  try { ({ autoUpdater } = require('electron-updater')); } catch (e) { console.error(e); return; }
+  if (!app.isPackaged || process.env.WT_NO_UPDATE) { updateStatus = { state: 'source' }; return; }
+  try { ({ autoUpdater } = require('electron-updater')); } catch (e) { console.error(e); updateStatus = { state: 'source' }; return; }
   autoUpdater.logger = null;   // no log file in the user's folder; errors go to the console
-  autoUpdater.on('error', (e) => console.error('update:', e && e.message));
-  autoUpdater.on('update-downloaded', (info) => { updateReady = info.version || true; tellUpdate(); });
-  const check = () => autoUpdater.checkForUpdatesAndNotify().catch((e) => console.error('update:', e && e.message));
-  setTimeout(check, 10 * 1000);             // not while the timer is still starting up
-  setInterval(check, 6 * 60 * 60 * 1000);   // the timer stays open all day: look again every 6 hours
-  ipcMain.on('install-update', () => {
-    if (!updateReady) return;
-    savePos(); finish();                     // quitAndInstall skips nothing, but save first anyway
-    autoUpdater.quitAndInstall(true, true);  // silent install, then start the new version
+  autoUpdater.on('checking-for-update', () => { if (!updateReady) setUpdate({ state: 'checking' }); });
+  autoUpdater.on('update-not-available', () => { if (!updateReady) setUpdate({ state: 'none', at: Date.now() }); });
+  autoUpdater.on('update-available', (info) => setUpdate({ state: 'downloading', version: info.version, percent: 0 }));
+  autoUpdater.on('download-progress', (p) => setUpdate({ ...updateStatus, state: 'downloading', percent: Math.round(p.percent || 0) }));
+  autoUpdater.on('update-downloaded', (info) => { updateReady = info.version || true; setUpdate({ state: 'ready', version: info.version }); });
+  autoUpdater.on('error', (e) => {
+    console.error('update:', e && e.message);
+    if (!updateReady) setUpdate({ state: 'error', at: Date.now() });
   });
+  setTimeout(checkUpdates, 10 * 1000);             // not while the timer is still starting up
+  setInterval(checkUpdates, 6 * 60 * 60 * 1000);   // the timer stays open all day: look again every 6 hours
 }
+function checkUpdates() {
+  if (!autoUpdater || updateReady || ['checking', 'downloading'].includes(updateStatus.state)) return;
+  autoUpdater.checkForUpdates().catch(() => {});   // the 'error' event reports it
+}
+ipcMain.handle('update:check', () => { checkUpdates(); return updateStatus; });
+ipcMain.handle('update:status', () => updateStatus);
+ipcMain.on('install-update', () => {
+  if (!updateReady || !autoUpdater) return;
+  savePos(); finish();                     // quitAndInstall skips nothing, but save first anyway
+  autoUpdater.quitAndInstall(true, true);  // silent install, then start the new version
+});
+
+// Settings > About opens only these, in your browser.
+const LINKS = {
+  kofi: 'https://ko-fi.com/fsglol', x: 'https://x.com/FSGLoL', site: 'https://fsglol.com',
+  github: 'https://github.com/FSG-2049/work-timer', manual: 'https://github.com/FSG-2049/work-timer/blob/main/docs/MANUAL.md',
+  issues: 'https://github.com/FSG-2049/work-timer/issues', releases: 'https://github.com/FSG-2049/work-timer/releases',
+};
+ipcMain.on('open-link', (_e, key) => { if (LINKS[key]) shell.openExternal(LINKS[key]); });
 
 // ------------------------------------------------------------------ what the windows ask for
 ipcMain.on('cmd', (_e, cmd) => {

@@ -91,6 +91,13 @@
   .mine .c:hover { color:var(--fg); }
   .mine .c i { width:18px; height:18px; border:1px solid rgba(127,127,127,.4); }
   .link { color:var(--acc2); cursor:pointer; }
+  .about { display:flex; gap:16px; align-items:center; padding:6px 0 14px; }
+  .about img { width:64px; height:64px; flex:none; }
+  .about .name { font-size:18px; font-weight:600; color:var(--fg); }
+  .lnk { cursor:pointer; border-radius:3px; margin:0 -6px; padding:4px 6px; }
+  .lnk:hover { background:var(--hov, rgba(127,127,127,.12)); }
+  .lnk:hover .val { color:var(--acc2); }
+  .lnk .val { min-width:0; }
   .link:hover { text-decoration:underline; }
 
   /* colour pop-out */
@@ -180,7 +187,7 @@ const LAYOUTS = {
   Compact: { show_title: true, show_timer: true, show_modes: true, show_segments: false, show_budget: true, show_pay: true },
   'Timer only': { show_title: false, show_timer: true, show_modes: false, show_segments: false, show_budget: false, show_pay: false },
 };
-const TABS = [['general', 'General'], ['look', 'Look'], ['splits', 'Splits'], ['data', 'Data']];
+const TABS = [['general', 'General'], ['look', 'Look'], ['splits', 'Splits'], ['data', 'Data'], ['about', 'About']];
 let tab = TABS.some(([k]) => k === localStorage.getItem('wtTab')) ? localStorage.getItem('wtTab') : 'general';
 const darkOS = matchMedia('(prefers-color-scheme: dark)');
 function applyMode() {   // this window follows Dark / Light / Windows too
@@ -315,7 +322,7 @@ function render() {
   applyMode();
   const s = st.s;
   $('tabs').innerHTML = TABS.map(([k, l]) => `<div data-tab="${k}" class="${k === tab ? 'on' : ''}">${l}</div>`).join('');
-  $('main').innerHTML = { general: generalTab, look: lookTab, splits: planSection, data: dataSection }[tab](s);
+  $('main').innerHTML = { general: generalTab, look: lookTab, splits: planSection, data: dataSection, about: aboutTab }[tab](s);
   paintRanges();
 }
 function generalTab(s) {
@@ -336,6 +343,34 @@ function generalTab(s) {
   </section>
   ${panelSection()}`;
 }
+// ---- About: version and updates, support, links
+const LINKS = [['x', 'X', '@FSGLoL'], ['site', 'Portfolio', 'fsglol.com'], ['github', 'GitHub', 'FSG-2049/work-timer']];
+const HELP = [['manual', 'Manual'], ['issues', 'Report a problem'], ['releases', "What's new"]];
+function updateLine() {
+  const u = st.update || {};
+  return { source: 'Updates work in the installed app.', checking: 'Checking…', none: "You're up to date.",
+    downloading: `Downloading ${esc(u.version || '')}… ${u.percent || 0}%`, ready: `Version ${esc(u.version || '')} is ready.`,
+    error: "Couldn't check. Are you online?" }[u.state] || '';
+}
+function aboutTab() {
+  const u = st.update || {}, busy = ['checking', 'downloading'].includes(u.state);
+  const btn = u.state === 'ready' ? '<button class="b sm pri" data-act="upd-go">Restart to update</button>'
+    : u.state === 'source' ? '' : `<button class="b sm" data-act="upd-check"${busy ? ' disabled' : ''}>Check for updates</button>`;
+  const ext = (k, label, val) => `<div class="row lnk" data-link="${k}"><div class="lbl">${label}</div><span class="val">${esc(val || '')} ↗</span></div>`;
+  return `<section class="about">
+    <img src="../build/icon.png" alt="">
+    <div><div class="name">Work Timer</div><div class="note">Version ${esc(st.version || '')}</div>
+      <div class="btns" style="margin-top:8px;align-items:center">${btn}<span class="note" id="updLine">${updateLine()}</span></div></div>
+  </section>
+  <section><h2>Support</h2>
+    <div class="row"><div class="lbl">Made by FSG<small>If it saves you time, you can buy me a coffee.</small></div>
+      <button class="b sm pri" data-link="kofi">Support on Ko-fi</button></div>
+  </section>
+  <section><h2>FSG</h2>${LINKS.map(([k, l, v]) => ext(k, l, v)).join('')}</section>
+  <section><h2>Help</h2>${HELP.map(([k, l]) => ext(k, l, '')).join('')}</section>`;
+}
+wt.onUpdateStatus((u) => { if (!st) return; st.update = u; if (tab === 'about') render(); });
+
 let panelMsg = null;   // the last install/remove result: { text, err }
 function panelSection() {
   const p = st.panel || {}, newer = p.installed && p.available && p.installed !== p.available;
@@ -489,6 +524,10 @@ document.addEventListener('change', async (e) => {
   }
 });
 document.addEventListener('click', async (e) => {
+  const lk = e.target.closest('[data-link]');
+  if (lk) { wt.openLink(lk.dataset.link); return; }
+  if (e.target.closest('[data-act="upd-check"]')) { st.update = await wt.checkUpdate(); if (st.update.state === 'idle') st.update = { state: 'checking' }; render(); return; }
+  if (e.target.closest('[data-act="upd-go"]')) { wt.installUpdate(); return; }
   const pa = e.target.closest('[data-act="panel-in"],[data-act="panel-rm"]');
   if (pa) {
     pa.disabled = true;
