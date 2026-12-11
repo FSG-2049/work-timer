@@ -32,6 +32,12 @@
             <Size><Height>300</Height><Width>280</Width></Size>
             <MinSize><Height>180</Height><Width>200</Width></MinSize>
           </Geometry>
+          <Icons>
+            <Icon Type="Normal">./icons/icon.png</Icon>
+            <Icon Type="RollOver">./icons/icon.png</Icon>
+            <Icon Type="DarkNormal">./icons/icon.png</Icon>
+            <Icon Type="DarkRollOver">./icons/icon.png</Icon>
+          </Icons>
         </UI>
       </DispatchInfo>
     </Extension>
