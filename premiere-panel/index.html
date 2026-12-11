@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Work Timer</title>
+<style>
+  /* LiveSplit look: black, Century Gothic timer with small hundredths, Segoe UI text, blue highlight on the running segment */
+  :root { --green:#00CC36; --yellow:#D8AF1F; --red:#CC1200; --grey:#ACACAC; --line:#2E2E2E; --sel:#3373F4; }
+  html, body { margin:0; background:var(--bg, #000); color:#fff; font:13px "Segoe UI", sans-serif; user-select:none; }
+  .title { text-align:center; padding:6px 8px 5px; border-bottom:1px solid var(--line); }
+  .title b { display:block; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; outline:none; }
+  .title span { color:var(--grey); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:block; }
+  .timer { display:flex; align-items:flex-end; justify-content:space-between; padding:4px 10px 6px; cursor:pointer; border-bottom:1px solid var(--line); }
+  .timer .lab { font-size:10px; font-weight:700; line-height:1.5; }
+  .timer .lab i { display:block; font-style:normal; font-weight:400; font-size:11px; }
+  .clock { font-family:"Century Gothic", sans-serif; font-weight:700; font-size:44px; line-height:1; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .clock small { font-size:26px; }
+  .p.on { background:var(--sel); color:#fff; }          /* the part of a time you're typing into */
+  .modes { display:flex; border-bottom:1px solid var(--line); }
+  .modes div { flex:1; display:flex; justify-content:space-between; padding:4px 8px; cursor:pointer; color:var(--grey); font-weight:700; border-bottom:2px solid transparent; }
+  .modes div.on { color:#fff; background:#101010; }
+  .row { display:flex; align-items:center; height:26px; padding:0 8px; gap:6px; border-bottom:1px solid #111; position:relative; }
+  .row .n { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; outline:none; }
+  .row .pc { color:var(--grey); font-size:11px; min-width:30px; text-align:right; }
+  .pbar { width:38px; height:8px; background:#161616; flex:none; }
+  .pbar i { display:block; height:100%; background:linear-gradient(#3373F4, #153574); }
+  .row.cur .pbar { background:#0b1736; }
+  .row.cur .pbar i { background:linear-gradient(#8FB2FF, #4A7FF7); }
+  .row .t { font-weight:700; min-width:58px; text-align:right; font-variant-numeric:tabular-nums; }
+  .row.cur { background:linear-gradient(#3373F4, #153574); }
+  .row.cur .pc { color:#C8D4F0; }
+  .row .tools { display:none; position:absolute; right:72px; gap:2px; }
+  .row:hover .tools { display:flex; }
+  .row .tools span { color:var(--grey); background:#000; border:1px solid #333; width:16px; height:16px; line-height:15px; text-align:center; font-size:11px; cursor:pointer; }
+  .row .tools span:hover { color:#fff; border-color:var(--sel); }
+  [contenteditable="true"] { background:#0d1b3a; box-shadow:0 0 0 1px var(--sel); text-overflow:clip; user-select:text; }
+  .empty { color:#6b6b6b; text-align:center; font-size:11px; padding:14px 8px; }
+  .bar { display:flex; gap:6px; padding:6px 8px; border-top:1px solid var(--line); }
+  input { flex:1; min-width:0; background:#141414; color:#fff; border:1px solid #333; padding:4px 6px; font:13px "Segoe UI", sans-serif; outline:none; }
+  input:focus { border-color:var(--sel); }
+  button { background:#1a1a1a; color:#fff; border:1px solid #444; padding:4px 12px; font:700 13px "Segoe UI", sans-serif; cursor:pointer; }
+  button.run { background:#1f2a44; border-color:var(--sel); }
+  .chips { display:flex; flex-wrap:wrap; gap:4px; padding:0 8px 8px; }
+  .chips span { border:1px solid #333; color:var(--grey); padding:1px 7px; font-size:11px; cursor:pointer; }
+  .chips span:hover { color:#fff; border-color:var(--sel); }
+  .hint { color:#6b6b6b; font-size:10px; padding:0 8px 8px; }
+  .warn { color:var(--yellow); padding:8px; font-size:12px; }
+</style></head>
+<body>
+  <div class="title"><b id="t1" title="Double-click to give it your own name (clear it to use the project's name again)">Work Timer</b><span id="t2">…</span></div>
+  <div class="timer" id="timer" title="Click: Active / Idle / Away. Double-click hours, minutes or seconds to type a new time">
+    <div class="lab"><span id="view">ACTIVE</span><i id="now">stopped</i></div>
+    <div class="clock" id="clock">0<small>.00</small></div>
+  </div>
+  <div class="modes" id="modes"></div>
+  <div id="rows"></div>
+  <div class="bar"><input id="name" placeholder="What are you doing next?"><button id="split">Start</button></div>
+  <div class="chips" id="chips"></div>
+  <div class="chips"><span id="addSeg">+ Add a segment you forgot</span><span id="openFolder">Open splits files</span></div>
+  <div class="hint">Double-click any time or name to change it. Hover a segment for ✕ delete and + add.</div>
+  <div id="warn" class="warn" hidden>The timer isn't running, so nothing is being counted.<br><button id="startBtn" style="margin-top:6px">Start timer</button></div>
+<script>
+// Shows what the Work Timer app is counting, from Documents\work-timer\live.json, and sends it your splits and edits.
+// The window does the counting and saving; everything here sends it a command through commands.txt.
+const fs = require('fs'), path = require('path'), os = require('os'), cp = require('child_process');
+const DATA = (() => {   // WORK_TIMER_DIR, else the folder picked in the app (location.json), else Documents\work-timer
+  if (process.env.WORK_TIMER_DIR) return process.env.WORK_TIMER_DIR;
+  const base = path.join(os.homedir(), 'Documents', 'work-timer');
+  try { const p = JSON.parse(fs.readFileSync(path.join(base, 'location.json'), 'utf8')).data; if (p && path.isAbsolute(p)) return p; } catch (e) { /* default */ }
+  return base;
+})();
+const LIVE = path.join(DATA, 'live.json'), CMDS = path.join(DATA, 'commands.txt');
+const STATES = ['active', 'idle', 'away'];
+const COL = { active: 'var(--green)', idle: 'var(--yellow)', away: 'var(--red)' };
+let look = { hundredths: true, always_hours: false, bars: true, presets: null };
+function applyLook() {      // the colours and options picked in the timer's Settings
+  const d = snap && snap.display;
+  if (!d) return;
+  look = d;
+  const r = document.documentElement.style;
+  r.setProperty('--green', d.colors.active); r.setProperty('--yellow', d.colors.idle);
+  r.setProperty('--red', d.colors.away); r.setProperty('--bg', d.colors.bg);
+}
+const PRESETS = ['Importing', 'Syncing', 'Cutting', 'Sound', 'Colour', 'Graphics', 'Captions', 'Exporting', 'Revisions'];
+const MAXV = [999, 59, 59];
+const $ = (id) => document.getElementById(id);
+const setHtml = (el, html) => { if (el._html !== html) { el._html = html; el.innerHTML = html; } };   // only when it changed, so clicks land
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const p2 = (n) => String(n).padStart(2, '0');
+let snap = null, view = localStorage.getItem('wtView') || 'active';
+let edit = null;      // typing a time: { key, target, f:[h,m,s], orig, sel, fresh, n }
+let naming = null;    // renaming: { el, target }
+let holdUntil = 0;    // right after a click the times aren't redrawn for a moment, so a double-click lands on the part you clicked
+document.addEventListener('mousedown', () => { holdUntil = Date.now() + 600; }, true);
+
+function shown(key, now, seg) {  // last saved value + time since, if that's what you're doing now
+  const base = (seg || snap.totals)[key] || 0, age = now - snap.updated;
+  return base + (snap.state === key && age < 5 ? Math.max(0, age) : 0);
+}
+function read() { try { snap = JSON.parse(fs.readFileSync(LIVE, 'utf8')); applyLook(); } catch (e) { /* mid-write: keep the last one */ } }
+function send(cmd) { fs.mkdirSync(DATA, { recursive: true }); fs.appendFileSync(CMDS, JSON.stringify(cmd) + '\n'); setTimeout(read, 1200); }
+const hms = (sec) => { const s = Math.floor(Math.max(0, sec)); return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60]; };
+
+// A time as parts you can double-click: LiveSplit format normally (3.45, 2:05.50, 1:02:03.07), H:MM:SS while typing.
+function timeHtml(key, sec, withCs) {
+  if (edit && edit.key === key) {
+    const [h, m, s] = edit.f;
+    return [[h, 0], [':'], [p2(m), 1], [':'], [p2(s), 2]].map(([t, f]) => f == null ? t : `<span class="p${f === edit.sel ? ' on' : ''}" data-f="${f}" data-key="${key}">${t}</span>`).join('');
+  }
+  sec = Math.max(0, sec);
+  const [h, m, s] = hms(sec), cs = p2(Math.floor(sec * 100) % 100);
+  const big = withCs, hund = big && look.hundredths;
+  const bits = (h || (big && look.always_hours)) ? [[h, 0], [p2(m), 1], [p2(s), 2]] : (m || !hund) ? [[m, 1], [p2(s), 2]] : [[s, 2]];
+  return bits.map(([t, f]) => `<span class="p" data-f="${f}" data-key="${key}">${t}</span>`).join(':') + (hund ? `<small>.${cs}</small>` : '');
+}
+
+function split(name) {
+  name = (name == null ? $('name').value : name).trim();
+  if (name) { send({ cmd: 'split', name }); $('name').value = ''; }
+  else if (snap && snap.segment) send({ cmd: 'end' });
+  else $('name').focus();
+}
+
+// ---- what each on-screen time is
+function targetOf(key) {          // 'total:active', 'run:idle', 'seg:3:away'
+  const [kind, a, b] = key.split(':');
+  return kind === 'seg' ? { kind, i: +a, k: b } : { kind, k: a };
+}
+function valueOf(key, now) {
+  const t = targetOf(key);
+  if (!snap) return 0;
+  if (t.kind === 'total') return shown(t.k, now);
+  if (t.kind === 'run') return snap.segment ? shown(t.k, now, snap.segment) : 0;
+  const r = (snap.segments || []).find((x) => x.i === t.i);
+  return r ? r[t.k] : 0;
+}
+
+// ---- typing a time in place
+function startEdit(key, field) {
+  commitName();
+  commitEdit();
+  const f = hms(valueOf(key, Date.now() / 1000));
+  edit = { key, f, orig: f.slice(), sel: field, fresh: true, n: 0 };
+}
+function commitEdit() {
+  const e = edit; edit = null;
+  if (!e || e.f.join() === e.orig.join()) return;
+  const v = e.f[0] * 3600 + e.f[1] * 60 + e.f[2], t = targetOf(e.key);
+  if (t.kind === 'total') send({ cmd: 'set_total', state: t.k, value: v });
+  else if (t.kind === 'run') send({ cmd: 'edit_running', [t.k]: v });
+  else send({ cmd: 'edit_seg', i: t.i, [t.k]: v });
+}
+document.addEventListener('keydown', (ev) => {
+  if (!edit) return;
+  const e = edit, i = e.sel;
+  if (/^[0-9]$/.test(ev.key)) {
+    let n = e.fresh ? +ev.key : e.f[i] * 10 + +ev.key;
+    if (n > MAXV[i]) n = +ev.key;
+    e.f[i] = n; e.fresh = false; e.n++;
+    if (i > 0 && i < 2 && e.n >= 2) Object.assign(e, { sel: i + 1, fresh: true, n: 0 });
+  } else if (ev.key === 'Backspace') { e.f[i] = e.fresh ? 0 : Math.floor(e.f[i] / 10); e.fresh = false; }
+  else if (ev.key === 'Delete') { e.f[i] = 0; e.fresh = false; }
+  else if (ev.key === 'ArrowLeft' || (ev.key === 'Tab' && ev.shiftKey)) Object.assign(e, { sel: Math.max(0, i - 1), fresh: true, n: 0 });
+  else if (ev.key === 'ArrowRight' || ev.key === 'Tab' || ev.key === ':') Object.assign(e, { sel: Math.min(2, i + 1), fresh: true, n: 0 });
+  else if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') { e.f[i] = (e.f[i] + (ev.key === 'ArrowUp' ? 1 : MAXV[i])) % (MAXV[i] + 1); e.fresh = true; }
+  else if (ev.key === 'Enter') commitEdit();
+  else if (ev.key === 'Escape') edit = null;
+  else return;
+  ev.preventDefault();
+});
+
+// ---- renaming in place
+function startName(el, target) {
+  commitEdit();
+  commitName();
+  naming = { el, target, before: el.textContent };
+  el.contentEditable = 'true';
+  el.focus();
+  const r = document.createRange(); r.selectNodeContents(el);
+  const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  el.onkeydown = (ev) => {
+    if (ev.key === 'Enter') { ev.preventDefault(); commitName(); }
+    if (ev.key === 'Escape') { ev.preventDefault(); el.textContent = naming.before; commitName(true); }
+  };
+  el.onblur = () => commitName();
+}
+function commitName(cancel) {
+  const n = naming; naming = null;
+  if (!n) return;
+  n.el.contentEditable = 'false'; n.el.onblur = null;
+  const name = n.el.textContent.trim();
+  if (cancel) return;
+  if (n.target === 'title') { if (name !== n.before || !name) send({ cmd: 'title', name }); }
+  else if (!name) return;
+  else if (n.target === 'run') send({ cmd: 'rename', name });
+  else send({ cmd: 'edit_seg', i: n.target, name });
+}
+
+// ---- picture
+function paint() {
+  const now = Date.now() / 1000;
+  if (Date.now() < holdUntil && !edit) return;
+  const live = snap && now - snap.updated < 10;
+  $('warn').hidden = !!live;
+  const state = live ? snap.state : null;
+  const colour = state ? COL[state] : (live && snap.reason === 'left' ? 'var(--red)' : 'var(--grey)');
+  if (!naming || naming.target !== 'title') $('t1').textContent = (snap && snap.title) || 'Work Timer';
+  const client = snap ? (state ? snap.client : snap.last_client) : '';
+  $('t2').textContent = !live ? 'not running' : !state ? (snap.reason === 'left' ? 'Stopped: away from the PC' : 'Stopped: no Adobe app open')
+    : [client && client !== '(no project open)' && client !== snap.title ? client : '', snap.app].filter(Boolean).join(' · ');
+  const tk = `total:${view}`;
+  setHtml($('clock'), timeHtml(tk, snap ? shown(view, now) : 0, true));
+  $('clock').style.color = edit && edit.key === tk ? '#fff' : colour;
+  $('view').textContent = view.toUpperCase(); $('view').style.color = COL[view];
+  $('now').textContent = edit ? 'type · ← → · Enter' : ({ active: 'editing', idle: 'idle', away: 'away' }[state] || 'stopped');
+  $('now').style.color = edit ? 'var(--grey)' : colour;
+  setHtml($('modes'), STATES.map((k) => `<div data-k="${k}" class="${k === view ? 'on' : ''}" style="${k === view ? `border-bottom-color:${COL[k]}` : ''}">
+    <span style="color:${COL[k]}">${k[0].toUpperCase()}</span><span>${snap ? rowTime(shown(k, now)) : '0:00'}</span></div>`).join(''));
+  if (naming && naming.target !== 'title') return;   // don't redraw the row you're typing a name into
+  const seg = snap && snap.segment;
+  const rows = ((snap && snap.segments) || []).map((r) => ({ r, cur: false })).concat(seg ? [{ r: seg, cur: true }] : []).slice(-8);
+  setHtml($('rows'), rows.length ? rows.map(({ r, cur }) => {
+    const vals = Object.fromEntries(STATES.map((k) => [k, cur ? shown(k, now, seg) : r[k]]));
+    const total = vals.active + vals.idle + vals.away;
+    const key = cur ? `run:${view}` : `seg:${r.i}:${view}`;
+    const tc = cur && state === view && view !== 'active' ? COL[view] : '#fff';
+    const tools = cur ? '' : `<span class="tools"><span data-del="${r.i}" title="Delete segment">✕</span><span data-add="${r.i + 1}" title="Add a segment below">+</span></span>`;
+    return `<div class="row${cur ? ' cur' : ''}"><span class="n" data-name="${cur ? 'run' : r.i}">${esc(r.name)}</span>${tools}`
+      + (look.bars ? `<span class="pbar"><i style="width:${total >= 1 && vals[view] > 0 ? Math.max(5, 100 * vals[view] / total) : 0}%"></i></span>` : '')
+      + `<span class="pc">${total >= 1 ? Math.round(100 * vals[view] / total) + '%' : ''}</span><span class="t" style="color:${tc}">${timeHtml(key, vals[view], false)}</span></div>`;
+  }).join('') : '<div class="empty">No segments yet today. Type what you\'re doing, then Start.</div>');
+  $('split').textContent = seg || $('name').value.trim() ? 'Split' : 'Start';
+  $('split').className = seg ? 'run' : '';
+}
+function rowTime(sec) { const [h, m, s] = hms(sec); return h ? `${h}:${p2(m)}:${p2(s)}` : `${m}:${p2(s)}`; }
+function loop() { paint(); requestAnimationFrame(loop); }
+
+function chips() {
+  const names = [...new Set(((snap && snap.names) || []).concat(look.presets || PRESETS))].slice(0, 12);
+  $('chips').innerHTML = names.map((n) => `<span data-n="${esc(n)}" title="Split into ${esc(n)}">${esc(n)}</span>`).join('');
+}
+function addSegment(at) {
+  send({ cmd: 'insert_seg', i: at, name: 'New segment' });
+  setTimeout(() => { read(); paint(); const el = document.querySelector(`[data-name="${at}"]`); if (el) startName(el, at); }, 1400);
+}
+
+// ---- clicks: one click switches the mode, a double-click on a time part or a name edits it
+let clickTimer = null;
+document.addEventListener('click', (ev) => {
+  const part = ev.target.closest('.p');
+  if (edit) {                                   // while typing a time: click another part of it, or anywhere to keep it
+    if (part && part.dataset.key === edit.key) Object.assign(edit, { sel: +part.dataset.f, fresh: true, n: 0 });
+    else commitEdit();
+    return;
+  }
+  if (ev.target.closest('#timer')) {
+    clearTimeout(clickTimer);
+    clickTimer = setTimeout(() => { view = STATES[(STATES.indexOf(view) + 1) % 3]; localStorage.setItem('wtView', view); }, 260);
+  }
+});
+document.addEventListener('dblclick', (ev) => {
+  clearTimeout(clickTimer);
+  getSelection().removeAllRanges();
+  const part = ev.target.closest('.p');
+  if (part) return startEdit(part.dataset.key, +part.dataset.f);
+  if (ev.target.closest('#timer')) return startEdit(`total:${view}`, 2);
+  const t = ev.target.closest('.row .t');
+  if (t) { const p = t.querySelector('.p:last-child'); if (p) return startEdit(p.dataset.key, 2); }
+  const n = ev.target.closest('[data-name]');
+  if (n) return startName(n, n.dataset.name === 'run' ? 'run' : +n.dataset.name);
+  if (ev.target.closest('#t1')) return startName($('t1'), 'title');
+});
+$('modes').addEventListener('click', (e) => { const d = e.target.closest('[data-k]'); if (d) { view = d.dataset.k; localStorage.setItem('wtView', view); } });
+$('rows').addEventListener('click', (e) => {
+  const d = e.target.closest('[data-del]'), a = e.target.closest('[data-add]');
+  if (d) send({ cmd: 'delete_seg', i: +d.dataset.del });
+  if (a) addSegment(+a.dataset.add);
+});
+$('chips').addEventListener('click', (e) => { const s = e.target.closest('[data-n]'); if (s) split(s.dataset.n); });
+$('split').addEventListener('click', () => split());
+$('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') split(); });
+$('addSeg').addEventListener('click', () => addSegment(((snap && snap.segments) || []).length ? snap.segments[snap.segments.length - 1].i + 1 : 0));
+$('openFolder').addEventListener('click', () => {
+  const dir = path.join(DATA, 'projects');   // the splits files, one per project
+  cp.spawn('explorer', [fs.existsSync(dir) ? dir : DATA], { detached: true, stdio: 'ignore' }).unref();
+});
+$('startBtn').addEventListener('click', () => {   // the app, where its installer puts it (per user, or for everyone)
+  const env = process.env, tries = [
+    path.join(env.LOCALAPPDATA || '', 'Programs', 'work-timer', 'Work Timer.exe'),
+    path.join(env.ProgramFiles || 'C:\\Program Files', 'Work Timer', 'Work Timer.exe'),
+  ];
+  const exe = tries.find((p) => { try { return fs.statSync(p).isFile(); } catch (e) { return false; } });
+  if (!exe) { $('startBtn').textContent = 'Open Work Timer from the Start menu'; return; }
+  cp.spawn(exe, [], { detached: true, stdio: 'ignore' }).unref();
+  setTimeout(read, 3000);
+});
+
+read(); chips();
+setInterval(read, 500);
+setInterval(chips, 10000);
+requestAnimationFrame(loop);
+</script>
+</body></html>

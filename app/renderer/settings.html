@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Settings</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+<style>
+  /* Plain and dense, like a LiveSplit dialog: flat sections, hairlines, square corners, one accent. */
+  :root { --bg:#111214; --panel:#17181b; --line:#26282d; --line2:#33363c; --fg:#e9ebee; --mut:#8b919b; --acc:#3373F4; --acc2:#4a84f7;
+          --field:#0b0c0d; --hov:#1f2125; --off:#3a3d44; --red:#c42b1c; --timerbg:#000; --ease:cubic-bezier(.2,.8,.2,1); }
+  html.light { --bg:#f4f5f7; --panel:#fff; --line:#e1e4e8; --line2:#c9ced6; --fg:#16181c; --mut:#646b77; --field:#fff; --hov:#eceef1;
+               --off:#c3c8d0; --timerbg:#f7f8fa; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:13px "Segoe UI", system-ui, sans-serif; user-select:none; }
+  body { display:flex; flex-direction:column; border:1px solid var(--line2); }
+  header { display:flex; align-items:center; height:40px; padding:0 6px 0 16px; -webkit-app-region:drag; border-bottom:1px solid var(--line); }
+  header h1 { font-size:13px; font-weight:600; margin:0; }
+  header .x { margin-left:auto; -webkit-app-region:no-drag; width:34px; height:28px; display:grid; place-items:center; cursor:pointer; color:var(--mut); }
+  header .x:hover { background:var(--red); color:#fff; }
+  header .x svg { width:10px; height:10px; stroke:currentColor; stroke-width:1.4; }
+  nav { display:flex; gap:2px; padding:0 12px; border-bottom:1px solid var(--line); background:var(--bg); }
+  nav div { padding:8px 12px 7px; cursor:pointer; color:var(--mut); border-bottom:2px solid transparent; margin-bottom:-1px; }
+  nav div:hover { color:var(--fg); }
+  nav div.on { color:var(--fg); border-bottom-color:var(--acc); font-weight:600; }
+  main { flex:1; overflow:auto; padding:0 16px 8px; scrollbar-width:thin; scrollbar-color:var(--line2) transparent; }
+  section { padding:14px 0 6px; border-bottom:1px solid var(--line); }
+  section:last-child { border-bottom:0; }
+  section h2 { font-size:10.5px; font-weight:700; margin:0 0 4px; color:var(--mut); letter-spacing:.8px; text-transform:uppercase; }
+  .row { display:flex; align-items:center; gap:12px; min-height:34px; padding:4px 0; }
+  .row .lbl { flex:1; min-width:0; }
+  .row .lbl small { display:block; color:var(--mut); font-size:11.5px; margin-top:1px; }
+  .val { color:var(--mut); min-width:52px; text-align:right; font-variant-numeric:tabular-nums; }
+  .note { color:var(--mut); font-size:11.5px; }
+  .note.err { color:var(--red); }
+  .sub { padding:2px 0 8px; }
+
+  /* switch */
+  .sw { position:relative; width:34px; height:18px; flex:none; cursor:pointer; }
+  .sw input { display:none; }
+  .sw i { position:absolute; inset:0; background:var(--off); border-radius:9px; transition:background .12s var(--ease); }
+  .sw i::after { content:''; position:absolute; top:3px; left:3px; width:12px; height:12px; border-radius:50%; background:#fff; transition:transform .12s var(--ease); }
+  .sw input:checked + i { background:var(--acc); }
+  .sw input:checked + i::after { transform:translateX(16px); }
+  .sw.off { opacity:.4; pointer-events:none; }
+
+  /* slider */
+  input[type=range] { -webkit-appearance:none; appearance:none; width:160px; height:18px; background:transparent; cursor:pointer; }
+  input[type=range]::-webkit-slider-runnable-track { height:3px; background:linear-gradient(var(--acc), var(--acc)) 0/var(--p, 50%) 100% no-repeat, var(--off); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:12px; height:16px; margin-top:-6.5px; border-radius:2px; background:var(--fg); border:0; }
+
+  /* programs: pills */
+  .pills { display:flex; flex-wrap:wrap; gap:6px; padding:6px 0 10px; }
+  .pill { border:1px solid var(--line2); background:var(--panel); color:var(--mut); border-radius:99px; padding:5px 12px; cursor:pointer;
+          transition:background .1s, border-color .1s, color .1s; }
+  .pill:hover { border-color:var(--mut); color:var(--fg); }
+  .pill.on { background:color-mix(in srgb, var(--acc) 22%, var(--panel)); border-color:var(--acc); color:var(--fg); }
+  .pill.on::before { content:'✓ '; }
+  .pill .rm { margin-left:6px; opacity:.55; padding:0 2px; border-radius:4px; }
+  .pill .rm:hover { opacity:1; background:var(--red); color:#fff; }
+  .pill.add { border-style:dashed; }
+  .pill.add::before { content:none; }
+  /* checkboxes */
+  .checks { display:grid; grid-template-columns:repeat(3, 1fr); gap:2px 10px; padding:4px 0 8px; }
+  .chk { display:flex; align-items:center; gap:8px; height:26px; cursor:pointer; color:var(--mut); white-space:nowrap; overflow:hidden; }
+  .chk:hover { color:var(--fg); }
+  .chk i { width:14px; height:14px; flex:none; border:1px solid var(--line2); border-radius:2px; background:var(--field); display:grid; place-items:center; }
+  .chk.on { color:var(--fg); }
+  .chk.on i { background:var(--acc); border-color:var(--acc); }
+  .chk.on i::after { content:''; width:7px; height:4px; border:solid #fff; border-width:0 0 1.6px 1.6px; transform:translateY(-1px) rotate(-45deg); }
+  .chk .rm { margin-left:auto; color:var(--mut); padding:0 4px; visibility:hidden; }
+  .chk:hover .rm { visibility:visible; }
+  .chk .rm:hover { color:#fff; background:var(--red); }
+  .applist { display:flex; flex-wrap:wrap; gap:4px; margin:6px 0 8px; max-height:132px; overflow:auto; }
+  .opt { border:1px solid var(--line2); border-radius:3px; padding:3px 8px; cursor:pointer; color:var(--fg); background:var(--panel); }
+  .opt:hover { border-color:var(--mut); }
+  .opt.sel { border-color:var(--acc); background:color-mix(in srgb, var(--acc) 18%, transparent); }
+  .opt .note { margin-left:4px; }
+  .appform { display:flex; gap:8px; align-items:center; }
+  .appform input { flex:1; }
+
+  /* themes */
+  .themes { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; padding:6px 0 8px; }
+  .theme { border:1px solid var(--line); border-radius:3px; padding:6px; cursor:pointer; background:var(--panel); }
+  .theme:hover { border-color:var(--line2); }
+  .theme.on { border-color:var(--acc); box-shadow:inset 0 0 0 1px var(--acc); }
+  .theme .prev { height:30px; display:flex; align-items:center; justify-content:center; gap:6px; margin-bottom:5px;
+                 font:700 15px "Century Gothic", "Segoe UI", sans-serif; }
+  .theme .dots { display:flex; gap:3px; }
+  .theme .dots i { width:8px; height:8px; }
+  .theme span { font-size:12px; color:var(--mut); }
+  .theme.on span { color:var(--fg); }
+  .mine { display:flex; align-items:center; gap:12px; }
+  .mine .c { display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--mut); }
+  .mine .c:hover { color:var(--fg); }
+  .mine .c i { width:18px; height:18px; border:1px solid rgba(127,127,127,.4); }
+  .link { color:var(--acc2); cursor:pointer; }
+  .link:hover { text-decoration:underline; }
+
+  /* colour pop-out */
+  #pop { position:fixed; background:var(--panel); border:1px solid var(--line2); border-radius:4px; padding:8px; box-shadow:0 8px 24px rgba(0,0,0,.5);
+         opacity:0; pointer-events:none; transition:opacity .08s; z-index:5; }
+  #pop.open { opacity:1; pointer-events:auto; }
+  #pop .grid { display:grid; grid-template-columns:repeat(8, 20px); gap:4px; }
+  #pop .grid i { width:20px; height:20px; cursor:pointer; border:1px solid rgba(255,255,255,.12); }
+  #pop .grid i:hover { outline:1px solid var(--fg); }
+  #pop .grid i.on { outline:2px solid var(--acc); outline-offset:1px; }
+  #pop .hex { display:flex; align-items:center; gap:6px; margin-top:8px; }
+  #pop .hex input { width:84px; }
+  #pop .hex b { width:20px; height:20px; border:1px solid rgba(255,255,255,.18); }
+
+  /* fields, lists, buttons */
+  input[type=text] { background:var(--field); color:var(--fg); border:1px solid var(--line2); border-radius:3px; padding:4px 7px; font:13px "Segoe UI", system-ui, sans-serif; outline:none; }
+  input[type=text]:focus { border-color:var(--acc); }
+  .b { border:1px solid var(--line2); background:var(--panel); color:var(--fg); border-radius:3px; padding:4px 12px; cursor:pointer; font:13px "Segoe UI", system-ui, sans-serif; white-space:nowrap; }
+  .b:hover { border-color:var(--mut); background:var(--hov); }
+  .b:active { background:var(--line); }
+  .b.pri { background:var(--acc); border-color:var(--acc); color:#fff; }
+  .b.pri:hover { background:var(--acc2); border-color:var(--acc2); }
+  .b.ghost { background:transparent; border-color:transparent; color:var(--mut); }
+  .b.ghost:hover { color:var(--fg); background:var(--hov); }
+  .b.sm { padding:3px 10px; font-size:12px; }
+  .btns { display:flex; gap:6px; flex-wrap:wrap; }
+  .right { justify-content:flex-end; }
+  .segc { display:flex; border:1px solid var(--line2); border-radius:3px; overflow:hidden; flex:none; }
+  .segc div { padding:3px 11px; cursor:pointer; color:var(--mut); font-size:12px; }
+  .segc div + div { border-left:1px solid var(--line2); }
+  .segc div:hover { color:var(--fg); background:var(--hov); }
+  .segc div.on { background:var(--acc); color:#fff; }
+  .list { border:1px solid var(--line); background:var(--panel); border-radius:3px; }
+  .list .li { display:flex; align-items:center; gap:8px; height:28px; padding:0 4px 0 8px; border-top:1px solid var(--line); }
+  .list .li:first-child { border-top:0; }
+  .list .li .num { width:16px; color:var(--mut); font-size:11px; text-align:right; font-variant-numeric:tabular-nums; }
+  .list .li .nm { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .list .li .ic { width:22px; height:22px; display:grid; place-items:center; color:var(--mut); cursor:pointer; visibility:hidden; font-size:11px; }
+  .list .li:hover .ic { visibility:visible; }
+  .list .li .ic:hover { color:var(--fg); background:var(--hov); }
+  .list .li .ic.del:hover { color:#fff; background:var(--red); }
+  .list .li.add input { flex:1; border:0; background:transparent; padding:0; }
+  .tpl { margin:8px 0 10px; }
+  .tpl .top { display:flex; gap:8px; align-items:center; margin-bottom:5px; }
+  .tpl .top input { flex:1; font-weight:600; }
+  .tpl .def { display:flex; align-items:center; gap:6px; color:var(--mut); cursor:pointer; font-size:12px; white-space:nowrap; }
+  .tpl .def:hover { color:var(--fg); }
+  .tpl .def i { width:13px; height:13px; border-radius:50%; border:1px solid var(--line2); background:var(--field); display:grid; place-items:center; }
+  .tpl .def.on { color:var(--fg); }
+  .tpl .def.on i::after { content:''; width:7px; height:7px; border-radius:50%; background:var(--acc); }
+  .tags { display:flex; flex-wrap:wrap; gap:4px; align-items:center; padding:2px 0 8px; }
+  .tag { display:flex; align-items:center; gap:4px; border:1px solid var(--line2); background:var(--panel); border-radius:3px; padding:2px 3px 2px 8px; }
+  .tag span { width:16px; height:16px; display:grid; place-items:center; color:var(--mut); cursor:pointer; font-size:10px; }
+  .tag span:hover { background:var(--red); color:#fff; }
+  .tags input { width:120px; }
+  .box { border:1px solid var(--line2); border-left:3px solid var(--acc); background:var(--panel); padding:8px 10px; margin:4px 0 8px; }
+  .box.err { border-left-color:var(--red); }
+  .box p { margin:0 0 8px; line-height:1.45; }
+  .path { font-family:Consolas, monospace; font-size:11.5px; color:var(--fg); word-break:break-all; }
+  footer { display:flex; align-items:center; gap:6px; padding:8px 12px; border-top:1px solid var(--line); background:var(--panel); }
+  .toast { position:fixed; left:50%; bottom:52px; transform:translateX(-50%); background:var(--panel); border:1px solid var(--line2);
+           padding:5px 10px; font-size:12px; opacity:0; transition:opacity .12s; pointer-events:none; }
+  .toast.on { opacity:1; }
+</style></head>
+<body>
+<header>
+  <h1>Settings</h1>
+  <div class="x" id="x" title="Close"><svg viewBox="0 0 10 10"><path d="M1 1l8 8M9 1L1 9"/></svg></div>
+</header>
+<nav id="tabs"></nav>
+<main id="main"></main>
+<footer>
+  <button class="b" id="folder">Open splits folder</button>
+  <button class="b ghost" id="reset">Reset all</button>
+  <span style="flex:1"></span>
+  <button class="b pri" id="done">Done</button>
+</footer>
+<div id="pop"></div>
+<div class="toast" id="toast"></div>
+<script>
+const SWATCHES = ['#00CC36', '#3DDC84', '#22C55E', '#14B8A6', '#3373F4', '#60A5FA', '#8B5CF6', '#EC4899',
+  '#D8AF1F', '#FACC15', '#F59E0B', '#F97316', '#CC1200', '#EF4444', '#F43F5E', '#FFFFFF',
+  '#ACACAC', '#6B7280', '#374151', '#1F2937', '#111827', '#0B1736', '#101010', '#000000'];
+const NAMES = { active: 'Active', idle: 'Idle', away: 'Away' };
+const LAYOUTS = {
+  Full: { show_title: true, show_timer: true, show_modes: true, show_segments: true, show_budget: true, show_pay: true },
+  Compact: { show_title: true, show_timer: true, show_modes: true, show_segments: false, show_budget: true, show_pay: true },
+  'Timer only': { show_title: false, show_timer: true, show_modes: false, show_segments: false, show_budget: false, show_pay: false },
+};
+const TABS = [['general', 'General'], ['look', 'Look'], ['splits', 'Splits'], ['data', 'Data']];
+let tab = TABS.some(([k]) => k === localStorage.getItem('wtTab')) ? localStorage.getItem('wtTab') : 'general';
+const darkOS = matchMedia('(prefers-color-scheme: dark)');
+function applyMode() {   // this window follows Dark / Light / Windows too
+  const a = st ? st.s.appearance : 'dark';
+  document.documentElement.classList.toggle('light', (a === 'system' ? (darkOS.matches ? 'dark' : 'light') : a) === 'light');
+}
+darkOS.addEventListener('change', applyMode);
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let st = null;   // { s, themes, appNames, presets, startup, data, remote }
+
+const secs = (v) => v < 60 ? `${v} s` : `${Math.floor(v / 60)} min${v % 60 ? ` ${v % 60} s` : ''}`;
+const colours = () => ({ ...st.themes[st.s.theme], ...st.s.colors });
+async function set(patch) { st = await wt.setSettings(patch); }
+function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 1800); }
+
+const sw = (key, on, extra = '') => `<label class="sw ${extra}"><input type="checkbox" data-sw="${key}" ${on ? 'checked' : ''}><i></i></label>`;
+const slider = (key, lo, hi, step, fmt) => `<input type="range" data-r="${key}" min="${lo}" max="${hi}" step="${step}" value="${st.s[key]}"><span class="val" data-v="${key}">${fmt(st.s[key])}</span>`;
+const FMT = { idle_after: secs, stop_after: (v) => `${v} min`, size: (v) => `${v}%`, rows: (v) => `${v}` };
+const row = (label, help, ctl) => `<div class="row"><div class="lbl">${label}${help ? `<small>${help}</small>` : ''}</div>${ctl}</div>`;
+const segc = (key, opts) => `<div class="segc">${opts.map(([v, label]) => `<div data-seg="${key}" data-val="${esc(v)}" class="${st.s[key] === v ? 'on' : ''}">${label}</div>`).join('')}</div>`;
+const layoutNow = () => Object.keys(LAYOUTS).find((n) => Object.entries(LAYOUTS[n]).every(([k, v]) => st.s[k] === v)) || '';
+
+// ---- planned splits
+function planSection(s) {
+  const tpls = s.templates || [];
+  return `<section><h2>Splits</h2>
+    ${row('Compare against', 'Active time on your other projects', segc('compare', [['average', 'Average'], ['best', 'Best']]))}
+    ${tpls.map((t, ti) => `<div class="tpl">
+      <div class="top"><input type="text" data-tplname="${ti}" value="${esc(t.name)}" maxlength="40" spellcheck="false">
+        <span class="def${s.template_default === t.name ? ' on' : ''}" data-tpldef="${ti}" title="Used for new projects"><i></i>Default</span>
+        <button class="b sm ghost" data-tpldel="${ti}" title="Delete template">Delete</button></div>
+      <div class="list">${t.splits.map((n, i) => `<div class="li"><span class="num">${i + 1}</span><span class="nm">${esc(n)}</span>
+          <span class="ic" ${i ? `data-tplup="${ti}:${i}"` : 'style="opacity:0;pointer-events:none"'} title="Move up">▲</span>
+          <span class="ic" ${i < t.splits.length - 1 ? `data-tplup="${ti}:${i + 1}"` : 'style="opacity:0;pointer-events:none"'} title="Move down">▼</span>
+          <span class="ic del" data-tplrm="${ti}:${i}" title="Remove">✕</span></div>`).join('')}
+        <div class="li add"><span class="num">${t.splits.length + 1}</span><input type="text" data-tpladd="${ti}" placeholder="Add split" maxlength="60" spellcheck="false"></div></div>
+    </div>`).join('')}
+    <div class="btns right sub"><button class="b sm" data-act2="tpl-new">New template</button><button class="b sm" data-act2="tpl-lss">Import .lss…</button></div>
+    <div class="note sub">Set a project's splits from the timer's right-click menu. New projects get the default.</div>
+  </section>
+  <section><h2>Quick names</h2>
+    <div class="note">One-click splits in the right-click menu</div>
+    <div class="tags" id="tags" style="padding-top:8px">${s.presets.map((p, i) => `<div class="tag">${esc(p)}<span data-del="${i}" title="Remove">✕</span></div>`).join('')}
+      <input type="text" id="newTag" placeholder="Add name" maxlength="40" spellcheck="false"></div>
+  </section>`;
+}
+async function planAction(e) {
+  const t = e.target, tpls = JSON.parse(JSON.stringify(st.s.templates || []));
+  const pick = (attr) => { const el = t.closest(`[${attr}]`); return el ? el.getAttribute(attr) : null; };
+  let v;
+  if ((v = pick('data-tpldef')) != null) { const n = tpls[+v].name; await set({ template_default: st.s.template_default === n ? '' : n }); }
+  else if ((v = pick('data-tpldel')) != null) { tpls.splice(+v, 1); await set({ templates: tpls }); }
+  else if ((v = pick('data-tplrm')) != null) { const [a, b] = v.split(':').map(Number); tpls[a].splits.splice(b, 1); await set({ templates: tpls }); }
+  else if ((v = pick('data-tplup')) != null) { const [a, b] = v.split(':').map(Number); const x = tpls[a].splits; [x[b - 1], x[b]] = [x[b], x[b - 1]]; await set({ templates: tpls }); }
+  else if (pick('data-act2') === 'tpl-new') {
+    let n = 'Template', i = 2; while (tpls.some((x) => x.name.toLowerCase() === n.toLowerCase())) n = `Template ${i++}`;
+    tpls.push({ name: n, splits: [] }); await set({ templates: tpls }); render();
+    const el = document.querySelector(`[data-tplname="${tpls.length - 1}"]`); if (el) { el.focus(); el.select(); }
+    return true;
+  } else if (pick('data-act2') === 'tpl-lss') {
+    const r = await wt.importLss();
+    if (!r) return true;
+    if (r.error) { toast(r.error); return true; }
+    let n = r.name, i = 2; while (tpls.some((x) => x.name.toLowerCase() === n.toLowerCase())) n = `${r.name} ${i++}`;
+    tpls.push({ name: n, splits: r.splits }); await set({ templates: tpls });
+  } else return false;
+  render(); return true;
+}
+document.addEventListener('change', async (e) => {
+  const t = e.target;
+  if (t.dataset.tplname == null) return;
+  const tpls = JSON.parse(JSON.stringify(st.s.templates || [])), i = +t.dataset.tplname, old = tpls[i].name, n = t.value.trim();
+  if (!n || tpls.some((x, j) => j !== i && x.name.toLowerCase() === n.toLowerCase())) { t.value = old; toast('Name already used'); return; }
+  tpls[i].name = n;
+  await set({ templates: tpls, ...(st.s.template_default === old ? { template_default: n } : {}) }); render();
+});
+
+// ---- your own programs
+let adding = null;   // { list, pick: {exe, name} | null, loading }
+const KNOWN = { code: 'VS Code', obs64: 'OBS', obs32: 'OBS', winword: 'Word', excel: 'Excel', powerpnt: 'PowerPoint', msedge: 'Edge',
+  chrome: 'Chrome', firefox: 'Firefox', illustrator: 'Illustrator', indesign: 'InDesign', lightroom: 'Lightroom', 'lightroom classic': 'Lightroom Classic',
+  'cinema 4d': 'Cinema 4D', capcut: 'CapCut', unrealeditor: 'Unreal Editor', houdinifx: 'Houdini', fl64: 'FL Studio', reaper: 'REAPER',
+  'gimp-2.10': 'GIMP', blender: 'Blender', figma: 'Figma', vegas: 'VEGAS Pro', 'ableton live 12 suite': 'Ableton Live' };
+function niceName(exe) {
+  const stem = exe.replace(/\.exe$/i, '');
+  if (KNOWN[stem]) return KNOWN[stem];
+  const t = stem.replace(/(_?x?64|_?x86|32)$/i, '').replace(/[-_.]+/g, ' ').trim() || stem;
+  return t.replace(/\b\w/g, (c) => c.toUpperCase()).slice(0, 30);
+}
+function addAppBox() {
+  if (!adding) return '';
+  if (adding.loading) return '<div class="box"><p class="note">Loading…</p></div>';
+  const list = adding.list || [], pick = adding.pick;
+  return `<div class="box">
+    <div class="note">Running programs · <a class="link" data-addapp="refresh">Refresh</a> · <a class="link" data-addapp="browse">Browse…</a></div>
+    <div class="applist">${list.length ? list.map((a) => `<div class="opt ${pick && pick.exe === a.exe ? 'sel' : ''}" data-pickapp="${esc(a.exe)}" title="${esc(a.title)}">${esc(niceName(a.exe))}<span class="note">${esc(a.exe)}</span></div>`).join('')
+      : '<span class="note">None found. Use Browse.</span>'}</div>
+    ${pick ? `<div class="appform"><span class="note">Name</span><input type="text" id="appName" value="${esc(pick.name)}" maxlength="30" spellcheck="false"></div>` : ''}
+    <div class="btns right" style="margin-top:8px"><button class="b sm ghost" data-addapp="cancel">Cancel</button>${pick ? '<button class="b sm pri" data-addapp="add">Add</button>' : ''}</div>
+  </div>`;
+}
+async function appAction(e) {
+  const rm = e.target.closest('[data-rmapp]'), pk = e.target.closest('[data-pickapp]'), a = e.target.closest('[data-addapp]');
+  if (rm) {
+    e.stopPropagation();
+    const gone = (st.s.custom_apps || []).find((x) => x.exe === rm.dataset.rmapp);
+    await set({ custom_apps: st.s.custom_apps.filter((x) => x.exe !== rm.dataset.rmapp), apps: st.s.apps.filter((x) => !gone || x !== gone.name) });
+    render(); return true;
+  }
+  if (pk) { adding.pick = { exe: pk.dataset.pickapp, name: niceName(pk.dataset.pickapp) }; render(); $('appName').select(); return true; }
+  if (!a) return false;
+  const what = a.dataset.addapp;
+  if (what === 'open' || what === 'refresh') {
+    adding = { ...(adding || {}), loading: true }; render();
+    adding = { list: await wt.runningApps(), pick: adding.pick || null };
+  }
+  if (what === 'browse') { const exe = await wt.browseApp(); if (exe) adding.pick = { exe, name: niceName(exe) }; }
+  if (what === 'cancel') adding = null;
+  if (what === 'add' && adding && adding.pick) {
+    const name = ($('appName').value || '').trim() || niceName(adding.pick.exe), before = (st.s.custom_apps || []).length;
+    await set({ custom_apps: [...(st.s.custom_apps || []), { name, exe: adding.pick.exe }], apps: [...st.s.apps, name] });
+    if ((st.s.custom_apps || []).length === before) { toast('Already in the list'); return true; }
+    adding = null;
+  }
+  render();
+  const box = $('addAt'); if (box && adding) box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  return true;
+}
+
+function render() {
+  applyMode();
+  const s = st.s;
+  $('tabs').innerHTML = TABS.map(([k, l]) => `<div data-tab="${k}" class="${k === tab ? 'on' : ''}">${l}</div>`).join('');
+  $('main').innerHTML = { general: generalTab, look: lookTab, splits: planSection, data: dataSection }[tab](s);
+  paintRanges();
+}
+function generalTab(s) {
+  const pill = (name, title, extra = '') => `<div class="pill ${s.apps.includes(name) ? 'on' : ''}" data-app="${esc(name)}"${title ? ` title="${esc(title)}"` : ''}>${esc(name)}${extra}</div>`;
+  return `<section><h2>Tracking</h2>
+    <div class="pills">${st.appNames.map((a) => pill(a)).join('')}${(s.custom_apps || []).map((a) => pill(a.name, a.exe, `<span class="rm" data-rmapp="${esc(a.exe)}" title="Remove">✕</span>`)).join('')}
+      <div class="pill add" data-addapp="open">+ Add program</div></div>
+    <div id="addAt">${addAppBox()}</div>
+    ${row('Idle after', 'No input while the program is in front', slider('idle_after', 15, 600, 15, secs))}
+    ${row('Pause after', 'No input at all', slider('stop_after', 1, 60, 1, FMT.stop_after))}
+    ${row('Count away time', 'Program open, but not in front', sw('count_away', s.count_away))}
+    ${row('Budget and pay use', s.pay_time === 'all' ? 'Active + idle + away' : 'Active time only', segc('pay_time', [['active', 'Active'], ['all', 'All']]))}
+  </section>
+  <section><h2>Window</h2>
+    ${row('Always on top', '', sw('on_top', s.on_top))}
+    ${row('Lock position', '', sw('lock_position', s.lock_position))}
+    ${row('Start with Windows', st.startup.available ? '' : 'Installed version only', sw('startup', st.startup.on, st.startup.available ? '' : 'off'))}
+  </section>
+  ${panelSection()}`;
+}
+let panelMsg = null;   // the last install/remove result: { text, err }
+function panelSection() {
+  const p = st.panel || {}, newer = p.installed && p.available && p.installed !== p.available;
+  const sub = p.linked ? 'Linked to your own copy' : p.installed ? `Installed${newer ? ` (v${esc(p.installed)}, v${esc(p.available)} available)` : ''} · Window > Extensions > Work Timer` : 'The timer inside Premiere Pro and After Effects';
+  const btns = p.linked ? '' : p.installed
+    ? `<button class="b sm ghost" data-act="panel-rm">Remove</button><button class="b sm" data-act="panel-in">${newer ? 'Update' : 'Reinstall'}</button>`
+    : `<button class="b sm pri" data-act="panel-in"${p.available ? '' : ' disabled'}>Install</button>`;
+  return `<section><h2>Premiere panel</h2>
+    ${row('Panel', sub, `<div class="btns">${btns}</div>`)}
+    ${panelMsg ? `<div class="note sub${panelMsg.err ? ' err' : ''}">${esc(panelMsg.text)}</div>` : ''}
+  </section>`;
+}
+function lookTab(s) {
+  const c = colours(), mode = s.transparent ? 'clear' : s.appearance;
+  return `<section><h2>Appearance</h2>
+    ${row('Theme', s.transparent ? 'No background. Text stays light.' : '', `<div class="segc">${[['system', 'Windows'], ['dark', 'Dark'], ['light', 'Light'], ['clear', 'Transparent']]
+      .map(([v, l]) => `<div data-mode="${v}" class="${mode === v ? 'on' : ''}">${l}</div>`).join('')}</div>`)}
+  </section>
+  <section><h2>Layout</h2>
+    ${row('Preset', '', `<div class="segc">${Object.keys(LAYOUTS).map((n) => `<div data-layout="${esc(n)}" class="${layoutNow() === n ? 'on' : ''}">${n}</div>`).join('')}</div>`)}
+    ${row('Title', '', sw('show_title', s.show_title))}
+    ${row('Timer', '', sw('show_timer', s.show_timer))}
+    ${row('Totals', 'Active, idle and away', sw('show_modes', s.show_modes))}
+    ${row('Segments', '', sw('show_segments', s.show_segments))}
+    ${row('Budget', '', sw('show_budget', s.show_budget))}
+    ${row('Pay', '', sw('show_pay', s.show_pay))}
+    ${row('Split box on hover', 'Off: start from the right-click menu', sw('split_on_hover', s.split_on_hover))}
+  </section>
+  <section><h2>Timer</h2>
+    <div class="themes">${Object.entries(st.themes).map(([n, t]) => `<div class="theme ${n === s.theme ? 'on' : ''}" data-theme="${esc(n)}">
+      <div class="prev" style="background:var(--timerbg);color:${t.active}">1:02<span class="dots"><i style="background:${t.active}"></i><i style="background:${t.idle}"></i><i style="background:${t.away}"></i></span></div>
+      <span>${esc(n)}</span></div>`).join('')}</div>
+    ${row('Colours', Object.keys(s.colors).length ? '<span class="link" id="resetCol">Use theme colours</span>' : '',
+      `<div class="mine">${Object.keys(NAMES).map((k) => `<div class="c" data-col="${k}"><i style="background:${c[k]}"></i>${NAMES[k]}</div>`).join('')}</div>`)}
+    ${row('Hundredths', '', sw('hundredths', s.hundredths))}
+    ${row('Always show hours', '0:12:03 instead of 12:03', sw('always_hours', s.always_hours))}
+    ${row('Size', '', slider('size', 75, 200, 5, FMT.size))}
+  </section>
+  <section><h2>Segments</h2>
+    ${row('Rows', '', slider('rows', 3, 15, 1, FMT.rows))}
+    ${row('Bars', '', sw('bars', s.bars))}
+    ${row('Percentages', '', sw('show_percent', s.show_percent))}
+  </section>`;
+}
+
+// ---- data (what's on screen while you export / import / move; not saved)
+let expRange = 'month', expMsg = null, imp = null, mv = null, busy = false;
+const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
+function dataSection(s) {
+  const b = st.backups || { count: 0 };
+  const expLine = !expMsg ? '' : expMsg.error ? `<div class="box err"><p>${esc(expMsg.error)}</p></div>`
+    : `<div class="note sub">${plural(expMsg.count, 'segment')} → <span class="path">${esc(expMsg.path)}</span> · <a class="link" data-act="show">Show</a></div>`;
+  let impBox = '';
+  if (imp && imp.error) impBox = `<div class="box err"><p>${esc(imp.error)}</p><div class="btns right"><button class="b sm" data-act="imp-x">OK</button></div></div>`;
+  else if (imp && imp.done) impBox = `<div class="box"><p>Imported ${plural(imp.done.segments, 'segment')}${imp.done.time ? ' and tracked time' : ''}.</p><div class="btns right"><button class="b sm" data-act="imp-x">OK</button></div></div>`;
+  else if (imp) {
+    const n = imp.segments + imp.time, span = imp.from ? (imp.from === imp.to ? `, ${imp.from}` : `, ${imp.from} to ${imp.to}`) : '';
+    const extra = [imp.skipped ? `${plural(imp.skipped, 'duplicate')} skipped` : '', imp.invalid ? `${plural(imp.invalid, 'unreadable row')} left out` : ''].filter(Boolean).join(' · ');
+    impBox = n ? `<div class="box"><p><b>${esc(imp.file)}</b> <span class="note">${esc(imp.kind)}</span><br>${plural(imp.segments, 'segment')}${imp.time ? ` + tracked time` : ''}${span}${extra ? `<br><span class="note">${esc(extra)}</span>` : ''}</p>
+        <div class="btns right"><button class="b sm ghost" data-act="imp-x">Cancel</button><button class="b sm pri" data-act="imp-go">Import</button></div></div>`
+      : `<div class="box"><p><b>${esc(imp.file)}</b>: nothing new${extra ? ` (${esc(extra)})` : ''}.</p><div class="btns right"><button class="b sm" data-act="imp-x">OK</button></div></div>`;
+  }
+  let mvBox = '';
+  if (mv && mv.toDefault) mvBox = `<div class="box"><p>Switch back to <span class="path">${esc(mv.dir)}</span>?<br><span class="note">Your data is merged into it. The current folder is left as is. Restarts the timer.</span></p>
+      <div class="btns right"><button class="b sm ghost" data-act="mv-x">Cancel</button><button class="b sm pri" data-act="mv-go">Switch</button></div></div>`;
+  else if (mv) mvBox = `<div class="box"><p>Use <span class="path">${esc(mv.dir)}</span>?<br><span class="note">${mv.hasData
+      ? 'It already has Work Timer data. Yours is merged in; nothing there is overwritten.'
+      : 'Your data is copied there. The old folder is left as is.'} Restarts the timer.</span></p>
+      <div class="btns right"><button class="b sm ghost" data-act="mv-x">Cancel</button><button class="b sm pri" data-act="mv-go">Use folder</button></div></div>`;
+  return `<section><h2>Data</h2>
+    ${row('Export', 'CSV opens in Excel. JSON keeps everything.', `<div class="segc">${[['today', 'Today'], ['week', '7 days'], ['month', 'Month'], ['all', 'All']].map(([v, l]) => `<div data-range="${v}" class="${expRange === v ? 'on' : ''}">${l}</div>`).join('')}</div>`)}
+    <div class="btns right sub"><button class="b sm" data-exp="csv">CSV</button><button class="b sm" data-exp="json">JSON</button><button class="b sm" data-exp="lss">LiveSplit .lss</button></div>
+    ${expLine}
+    ${row('Import', 'Splits file, JSON or CSV. Duplicates are skipped.', `<button class="b sm" data-act="imp">Import…</button>`)}
+    <div id="impAt">${impBox}</div>
+    ${row('Daily backup', b.count ? `Last ${esc(b.last)} · ${b.count} of 14 kept` : 'Keeps the last 14', sw('backups', s.backups))}
+    <div class="btns right sub"><button class="b sm" data-act="bk-now">Back up now</button><button class="b sm" data-act="bk-open">Open backups</button></div>
+    <div class="row"><div class="lbl">Folder<small><span class="path">${esc(st.data)}</span>${st.remote ? '<br>Another timer window is tracking.' : ''}</small></div>
+      ${st.folderLocked ? '' : `<div class="btns">${st.isDefault ? '' : '<button class="b sm ghost" data-act="mv-default">Use Documents</button>'}<button class="b sm" data-act="mv">Change…</button></div>`}</div>
+    <div id="mvAt">${mvBox}</div>
+    <div class="note sub">A synced folder (OneDrive, Dropbox) is safe from one PC at a time.</div>
+  </section>`;
+}
+async function dataAction(e) {
+  const rg = e.target.closest('[data-range]'), ex = e.target.closest('[data-exp]'), act = e.target.closest('[data-act]');
+  if (rg) { expRange = rg.dataset.range; render(); return true; }
+  if (ex && !busy) {
+    busy = true;
+    try {
+      const r = await wt.exportData(expRange, ex.dataset.exp);
+      if (r && r.empty) expMsg = { error: 'No segments in that range.' };
+      else if (r) expMsg = r;
+    } finally { busy = false; }
+    render(); return true;
+  }
+  if (!act) return false;
+  const a = act.dataset.act;
+  if (a === 'show' && expMsg) wt.showFile(expMsg.path);
+  if (a === 'imp' && !busy) { busy = true; try { const r = await wt.importPick(); if (r) imp = r; } finally { busy = false; } }
+  if (a === 'imp-x') { if (imp && !imp.done && !imp.error) wt.importCancel(); imp = null; }
+  if (a === 'imp-go' && !busy) {
+    busy = true;
+    try { const r = await wt.importApply(); imp = !r ? null : r.error ? { error: r.error } : { done: r }; }
+    finally { busy = false; }
+  }
+  if (a === 'bk-now') { const r = await wt.backupNow(); st.backups = { count: r.count, last: r.last }; toast(r.path ? 'Backup saved' : 'Nothing to back up'); }
+  if (a === 'bk-open') wt.openBackups();
+  if (a === 'mv') {
+    const r = await wt.pickFolder();
+    mv = r && !r.same && !r.error ? r : null;
+    if (r && r.same) toast('Already using that folder');
+    if (r && r.error) imp = { error: r.error };
+  }
+  if (a === 'mv-default') mv = { dir: st.defaultData || '', hasData: true, toDefault: true };
+  if (a === 'mv-x') mv = null;
+  if (a === 'mv-go' && mv) {
+    const dir = mv.dir; mv = null;
+    const r = await wt.useFolder(dir);
+    if (r && r.error) imp = { error: r.error }; else toast('Restarting…');
+  }
+  render();
+  const box = act && { imp: '#impAt', 'imp-go': '#impAt', mv: '#mvAt', 'mv-default': '#mvAt' }[act.dataset.act];   // a question or answer just appeared: bring it into view
+  const at = box && document.querySelector(box);
+  if (at) at.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  return true;
+}
+
+function paintRanges() {
+  for (const r of document.querySelectorAll('input[type=range]')) r.style.setProperty('--p', `${(100 * (r.value - r.min)) / (r.max - r.min)}%`);
+}
+
+// ---- changes
+document.addEventListener('input', (e) => {
+  const r = e.target.closest('[data-r]');
+  if (!r) return;
+  const k = r.dataset.r, v = +r.value;
+  document.querySelector(`[data-v="${k}"]`).textContent = FMT[k](v);
+  paintRanges();
+  if (k !== 'size') { clearTimeout(r._t); r._t = setTimeout(() => set({ [k]: v }), 60); }   // size: when you let go
+});
+document.addEventListener('change', async (e) => {
+  const r = e.target.closest('[data-r]'), s = e.target.closest('[data-sw]');
+  if (r) await set({ [r.dataset.r]: +r.value });
+  if (s) {
+    if (s.dataset.sw === 'startup') st = await wt.setStartup(s.checked);
+    else {
+      await set({ [s.dataset.sw]: s.checked });
+      if (!['show_title', 'show_timer', 'show_modes', 'show_segments', 'show_budget', 'show_pay', 'split_on_hover'].includes(s.dataset.sw)) return;
+      render();   // the preset highlight follows
+    }
+  }
+});
+document.addEventListener('click', async (e) => {
+  const pa = e.target.closest('[data-act="panel-in"],[data-act="panel-rm"]');
+  if (pa) {
+    pa.disabled = true;
+    const r = await (pa.dataset.act === 'panel-in' ? wt.installPanel() : wt.removePanel());
+    panelMsg = { text: r.panelMsg, err: !!r.panelErr }; st = r; render(); return;
+  }
+  if (await dataAction(e)) return;
+  if (await appAction(e)) return;
+  if (await planAction(e)) return;
+  const app = e.target.closest('[data-app]'), th = e.target.closest('[data-theme]'), col = e.target.closest('[data-col]');
+  const del = e.target.closest('[data-del]');
+  if (app) {
+    const on = st.s.apps.includes(app.dataset.app);
+    await set({ apps: on ? st.s.apps.filter((a) => a !== app.dataset.app) : [...st.s.apps, app.dataset.app] });
+    render();
+  }
+  if (th) { await set({ theme: th.dataset.theme, colors: {} }); render(); }
+  const tb = e.target.closest('[data-tab]'), md = e.target.closest('[data-mode]');
+  if (tb) { tab = tb.dataset.tab; localStorage.setItem('wtTab', tab); adding = null; render(); $('main').scrollTop = 0; return; }
+  if (md) { await set(md.dataset.mode === 'clear' ? { transparent: true } : { appearance: md.dataset.mode, transparent: false }); render(); return; }
+  const sg = e.target.closest('[data-seg]'), lay = e.target.closest('[data-layout]');
+  if (sg) { await set({ [sg.dataset.seg]: sg.dataset.val }); render(); }
+  if (lay) { await set(LAYOUTS[lay.dataset.layout]); render(); }
+  if (e.target.id === 'resetCol') { await set({ colors: {} }); render(); }
+  if (del) { await set({ presets: st.s.presets.filter((_, i) => i !== +del.dataset.del) }); render(); }
+  if (col) { openPop(col); e.stopPropagation(); return; }
+  if (!e.target.closest('#pop')) closePop();
+});
+document.addEventListener('keydown', async (e) => {
+  if (e.target.dataset && e.target.dataset.tpladd != null && e.key === 'Enter') {
+    const v = e.target.value.trim(), i = +e.target.dataset.tpladd, tpls = JSON.parse(JSON.stringify(st.s.templates || []));
+    if (v && !tpls[i].splits.some((x) => x.toLowerCase() === v.toLowerCase())) { tpls[i].splits.push(v); await set({ templates: tpls }); render(); const el = document.querySelector(`[data-tpladd="${i}"]`); if (el) el.focus(); }
+    else e.target.value = '';
+    return;
+  }
+  if (e.target.id === 'appName' && e.key === 'Enter') { document.querySelector('[data-addapp="add"]').click(); return; }
+  if (e.target.id === 'newTag' && e.key === 'Enter') {
+    const v = e.target.value.trim();
+    if (v && !st.s.presets.includes(v)) { await set({ presets: [...st.s.presets, v] }); render(); $('newTag').focus(); }
+    else e.target.value = '';
+  }
+  if (e.key === 'Escape') { if ($('pop').classList.contains('open')) closePop(); else wt.closeSettings(); }
+});
+
+// ---- colour pop-out: swatches + a hex code
+let popKey = null;
+function openPop(anchor) {
+  popKey = anchor.dataset.col;
+  const cur = colours()[popKey].toUpperCase(), pop = $('pop');
+  pop.innerHTML = `<div class="grid">${SWATCHES.map((c) => `<i data-pick="${c}" style="background:${c}" class="${c === cur ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="hex"><span class="note">#</span><input type="text" id="hex" value="${cur.slice(1)}" maxlength="7" spellcheck="false"><b id="hexPrev" style="background:${cur}"></b>
+    <span class="note" style="margin-left:auto">${NAMES[popKey]}</span></div>`;
+  const r = anchor.getBoundingClientRect();
+  pop.classList.add('open');
+  pop.style.left = Math.min(r.left, innerWidth - pop.offsetWidth - 10) + 'px';
+  const below = r.bottom + 6, above = r.top - pop.offsetHeight - 6;
+  pop.style.top = (below + pop.offsetHeight < innerHeight - 8 ? below : Math.max(8, above)) + 'px';
+}
+function closePop() { $('pop').classList.remove('open'); popKey = null; }
+const readHex = () => { const v = '#' + $('hex').value.trim().replace(/^#/, ''); return /^#[0-9a-fA-F]{6}$/.test(v) ? v.toUpperCase() : null; };
+async function pick(hex) { const k = popKey; closePop(); await set({ colors: { ...st.s.colors, [k]: hex } }); render(); }
+$('pop').addEventListener('click', (e) => { const p = e.target.closest('[data-pick]'); if (p) pick(p.dataset.pick); });
+$('pop').addEventListener('input', () => { const v = readHex(); if (v) $('hexPrev').style.background = v; });
+$('pop').addEventListener('keydown', (e) => { if (e.key === 'Enter') { const v = readHex(); if (v) pick(v); } });
+
+$('x').addEventListener('click', () => wt.closeSettings());
+$('done').addEventListener('click', () => wt.closeSettings());
+$('folder').addEventListener('click', () => wt.openFolder());
+$('reset').addEventListener('click', async (e) => {   // also clears templates and programs: ask with a second click
+  const b = e.currentTarget;
+  if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Click again to reset'; b._t = setTimeout(() => { delete b.dataset.armed; b.textContent = 'Reset all'; }, 3000); return; }
+  clearTimeout(b._t); delete b.dataset.armed; b.textContent = 'Reset all';
+  st = await wt.resetSettings(); render();
+});
+wt.onSettings((s) => { if (!document.activeElement || document.activeElement.type !== 'range') { st = s; render(); } });
+wt.getSettings().then((s) => { st = s; render(); });
+</script>
+</body></html>

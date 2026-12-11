@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Work Timer</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+<style>
+  /* The timer keeps the LiveSplit look (Century Gothic timer, blue running row, the timer colours you pick).
+     Everything around it follows Dark / Light (or Windows), or has no background at all (Transparent). */
+  :root { --green:#00CC36; --yellow:#D8AF1F; --red:#CC1200; --sel:#3373F4; --ease:cubic-bezier(.2,.8,.2,1);
+          --bg:#000; --fg:#fff; --grey:#ACACAC; --line:#2E2E2E; --rowline:#111; --on:#101010; --hov:#0c0c0c; --track:#161616;
+          --edge:#1c1c1c; --ui:#16171a; --ui2:#1f2024; --uiline:#2b2d33; --uifg:#e8eaee; --uimut:#9aa0aa; --menu:rgba(24,25,29,.98);
+          --menuhov:#2a2d34; --focus:#111827; --shadow:none; --dim:#6b6b6b; }
+  html.light { --bg:#fff; --fg:#1b1f26; --grey:#6a717d; --line:#e4e7ec; --rowline:#f0f2f5; --on:#f4f6f9; --hov:#f7f8fa; --track:#e7ebf1;
+               --edge:#d3d8df; --ui:#fff; --ui2:#f2f4f7; --uiline:#dcdfe5; --uifg:#1b1f26; --uimut:#6a717d; --menu:rgba(255,255,255,.99);
+               --menuhov:#f0f2f6; --focus:#fff; --dim:#9aa0aa; }
+  /* light: softer bars, a lighter running row, real depth on the menu */
+  html.light .pbar i { background:linear-gradient(#7aa5f9, #3f7cf5); }
+  html.light .row.cur { background:linear-gradient(#4a84f7, #2a5fd6); }
+  html.light .row.cur .pbar { background:rgba(255,255,255,.28); }
+  html.light .row.cur .pbar i { background:#fff; }
+  html.light .row.cur .pc { color:#e3ebff; }
+  html.light .modes div.on { font-weight:700; }
+  html.light .timer .lab, html.light .modes div { letter-spacing:.2px; }
+  html.light #menu { box-shadow:0 12px 32px rgba(16,24,40,.16), 0 2px 6px rgba(16,24,40,.08); }
+  html.light #menu .seg div.on { box-shadow:0 1px 3px rgba(16,24,40,.14); }
+  html.light .winbtns div { box-shadow:0 1px 2px rgba(16,24,40,.06); }
+  html.light .row .tools span { background:#fff; }
+  html.clear { --bg:transparent; --line:transparent; --rowline:transparent; --edge:transparent; --on:rgba(127,127,127,.18); --hov:rgba(127,127,127,.12);
+               --track:rgba(127,127,127,.35); --shadow:0 0 1px rgba(0,0,0,.95), 0 1px 1px rgba(0,0,0,.7); }
+  html, body { margin:0; background:transparent; color:var(--fg); font:13px "Segoe UI", system-ui, sans-serif; user-select:none; overflow:hidden; }
+  #card { background:var(--bg); border:1px solid var(--edge); position:relative; cursor:default; text-shadow:var(--shadow);
+          transition:background .15s, border-color .15s; }
+  html.clear #card.hover { background:rgba(127,127,127,.10); border-color:rgba(127,127,127,.25); }   /* so you can see what you're grabbing */
+  .title { text-align:center; padding:6px 76px 5px; border-bottom:1px solid var(--line); }
+  .title b { display:block; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; outline:none; }
+  .title span { color:var(--grey); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:block; }
+  .winbtns { position:absolute; top:5px; right:5px; display:flex; gap:2px; opacity:0; transform:translateY(-2px); z-index:3; text-shadow:none;
+             transition:opacity .1s var(--ease), transform .1s var(--ease); pointer-events:none; }
+  #card.hover .winbtns { opacity:1; transform:none; pointer-events:auto; }
+  .winbtns div { width:22px; height:20px; border-radius:3px; display:grid; place-items:center; color:var(--uimut); cursor:pointer;
+                 background:var(--ui); border:1px solid var(--uiline); box-sizing:border-box; transition:background .08s, color .08s; }
+  svg.cog, svg.cog path { fill:currentColor !important; stroke:none !important; }
+  .winbtns div:hover { background:var(--menuhov); color:var(--uifg); }
+  .winbtns div.x:hover { background:#c42b1c; border-color:#c42b1c; color:#fff; }
+  .winbtns svg { width:10px; height:10px; stroke:currentColor; stroke-width:1.4; fill:none; }
+  .timer { display:flex; align-items:flex-end; justify-content:space-between; padding:4px 10px 6px; cursor:pointer; border-bottom:1px solid var(--line); }
+  .timer .lab { font-size:10px; font-weight:700; line-height:1.5; }
+  .timer .lab i { display:block; font-style:normal; font-weight:400; font-size:11px; }
+  .clock { font-family:"Century Gothic", "Didact Gothic", "Segoe UI", sans-serif; font-weight:700; font-size:46px; line-height:1;
+           font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .clock small { font-size:27px; }
+  .p.on { background:var(--sel); color:#fff; border-radius:2px; text-shadow:none; }
+  .modes { display:flex; border-bottom:1px solid var(--line); }
+  .modes div { flex:1; display:flex; justify-content:space-between; padding:4px 8px; cursor:pointer; color:var(--grey); font-weight:700;
+               border-bottom:2px solid transparent; }
+  .modes div:hover { background:var(--hov); }
+  .modes div.on { color:var(--fg); background:var(--on); }
+  #rows { overflow:hidden; }
+  .row { display:flex; align-items:center; height:26px; padding:0 8px; gap:6px; border-bottom:1px solid var(--rowline); box-sizing:border-box; }
+  .row .n { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; outline:none; }
+  .row .pc { color:var(--grey); font-size:11px; min-width:30px; text-align:right; }
+  .pbar { width:38px; height:8px; background:var(--track); flex:none; }
+  .pbar i { display:block; height:100%; background:linear-gradient(#3373F4, #153574); transition:width .25s var(--ease); }
+  .row.cur { background:linear-gradient(#3373F4, #153574); color:#fff; text-shadow:none; }
+  .row.cur .pbar { background:#0b1736; }
+  .row.cur .pbar i { background:linear-gradient(#8FB2FF, #4A7FF7); }
+  .row.cur .pc { color:#C8D4F0; }
+  .row .t { font-weight:700; min-width:58px; text-align:right; font-variant-numeric:tabular-nums; }
+  /* hover a finished segment: ✕ and + take the place of its bar and % (never on top of them) */
+  .row .tools { display:none; gap:3px; min-width:74px; justify-content:flex-end; text-shadow:none; }
+  .row:hover .tools { display:flex; }
+  .row:hover .tools ~ .pbar, .row:hover .tools ~ .pc { display:none; }
+  .row .tools span { color:var(--uimut); background:var(--ui2); border:1px solid var(--uiline); border-radius:3px; width:20px; height:18px;
+                     display:grid; place-items:center; font-size:11px; cursor:pointer; transition:background .08s, color .08s; }
+  .row .tools span:hover { color:#fff; border-color:var(--sel); background:var(--sel); }
+  .row .tools span.del:hover { border-color:#c42b1c; background:#c42b1c; }
+  [contenteditable="true"] { background:var(--focus); box-shadow:0 0 0 1px var(--sel); border-radius:2px; text-overflow:clip; user-select:text; text-shadow:none; }
+  /* planned splits: the whole project's run */
+  :root { --ahead:#2fd36a; --behind:#ff5a5f; }
+  html.light { --ahead:#13914a; --behind:#d23339; }
+  .row .d { min-width:52px; text-align:right; font-weight:700; font-size:12px; font-variant-numeric:tabular-nums; }
+  .row .d.ahead { color:var(--ahead); } .row .d.behind { color:var(--behind); }
+  .row.cur .d.behind { color:#ffd0d2; } .row.cur .d.ahead { color:#c8ffd9; }
+  .row.next .n, .row.next .t { opacity:.5; font-weight:400; }
+  .row.extra .n { font-style:italic; }
+  #info { display:none; border-top:1px solid var(--line); }
+  #info.on { display:block; }
+  #info .l { display:flex; align-items:center; gap:8px; height:22px; padding:0 8px; font-size:12px; color:var(--grey); }
+  #info .l + .l { border-top:1px solid var(--rowline); }
+  #info .l > span:first-child { min-width:44px; }
+  #info b { color:var(--fg); font-weight:700; font-variant-numeric:tabular-nums; }
+  #info .r { margin-left:auto; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  #info .bud { flex:1; height:6px; background:var(--track); overflow:hidden; }
+  #info .bud i { display:block; height:100%; background:linear-gradient(#3373F4, #153574); transition:width .25s var(--ease); }
+  #info .over b, #info .over .r { color:var(--behind); }
+  #info .over .bud i { background:var(--behind); }
+  #info .up { color:var(--ahead); } #info .down { color:var(--behind); }
+  #menu .it input { flex:1; min-width:0; padding:3px 7px; font-size:12px; }
+  #menu .chips span.on { background:var(--sel); border-color:var(--sel); color:#fff; }
+  .empty { color:var(--dim); text-align:center; font-size:11px; padding:14px 8px; }
+
+  /* what Settings > Show hides */
+  #card.no-title .title, #card.no-timer .timer, #card.no-modes .modes, #card.no-segs #rows { display:none; }
+  #card.no-pc .row .pc { display:none; }
+  #card.no-title .winbtns { top:4px; right:4px; }
+
+  /* the split box: folds open while the mouse is on the timer */
+  #strip { display:grid; grid-template-rows:0fr; transition:grid-template-rows .12s var(--ease); }
+  #card.hover #strip, #card.keep #strip { grid-template-rows:1fr; }
+  #card.no-strip:not(.keep) #strip { grid-template-rows:0fr; }
+  #strip > div { overflow:hidden; }
+  .strip { display:flex; gap:6px; padding:6px 8px; border-top:1px solid var(--line); opacity:0; transition:opacity .12s var(--ease); text-shadow:none; }
+  #card.hover .strip, #card.keep .strip { opacity:1; }
+  #card.no-strip:not(.keep) .strip { opacity:0; }
+  input { flex:1; min-width:0; background:var(--ui); color:var(--uifg); border:1px solid var(--uiline); border-radius:3px; padding:5px 8px;
+          font:13px "Segoe UI", system-ui, sans-serif; outline:none; transition:border-color .1s, background .1s; }
+  input:focus { border-color:var(--sel); background:var(--focus); }
+  input::placeholder { color:var(--uimut); }
+  .btn { background:var(--sel); color:#fff; border:0; border-radius:3px; padding:0 14px; min-width:64px; font:600 13px "Segoe UI", system-ui, sans-serif;
+         cursor:pointer; transition:background .1s, transform .08s; }
+  .btn:hover { background:#4a84f7; }
+  .btn:active { transform:scale(.97); }
+
+  /* right-click menu */
+  #menu { position:fixed; min-width:196px; background:var(--menu); border:1px solid var(--uiline); color:var(--uifg);
+          border-radius:5px; padding:4px; box-shadow:0 8px 24px rgba(0,0,0,.45); z-index:10; opacity:0; transform:scale(.96);
+          transform-origin:top left; pointer-events:none; transition:opacity .1s var(--ease), transform .1s var(--ease); }
+  #menu.open { opacity:1; transform:none; pointer-events:auto; }
+  #menu .h { color:var(--uimut); font-size:10.5px; padding:5px 8px 3px; letter-spacing:.4px; text-transform:uppercase; display:flex; justify-content:space-between; gap:12px; }
+  #menu .h em { font-style:normal; text-transform:none; letter-spacing:0; color:var(--uifg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:150px; }
+  #menu .chips { display:flex; flex-wrap:wrap; gap:4px; padding:2px 6px 6px; }
+  #menu .chips span { background:var(--ui2); border:1px solid var(--uiline); border-radius:3px; padding:2px 8px; font-size:12px; cursor:pointer; transition:background .08s, border-color .08s, color .08s; }
+  #menu .chips span:hover { background:var(--sel); border-color:var(--sel); color:#fff; }
+  #menu .it { display:flex; align-items:center; gap:9px; padding:5px 8px; border-radius:3px; cursor:pointer; transition:background .08s; }
+  #menu .it:hover { background:var(--menuhov); }
+  #menu .it .v { margin-left:auto; color:var(--uimut); font-variant-numeric:tabular-nums; font-size:12px; padding-left:14px; }
+  #menu .it.field { padding:3px 4px; cursor:default; }
+  #menu .it.field:hover { background:transparent; }
+  #menu .it.field input.bad { border-color:var(--behind); animation:nope .25s; }
+  #menu .it .k { width:14px; flex:none; text-align:center; color:var(--uimut); font-weight:700; font-size:12px; }
+  @keyframes nope { 25% { transform:translateX(-3px); } 75% { transform:translateX(3px); } }
+  #menu .it svg { width:14px; height:14px; stroke:var(--uimut); stroke-width:1.6; fill:none; flex:none; }
+  #menu .it.danger:hover { background:#c42b1c; color:#fff; }
+  #menu .it.danger:hover svg { stroke:#fff; }
+  #menu .it.upd svg { stroke:var(--sel); }
+  #menu .it.upd:hover { background:var(--sel); color:#fff; }
+  #menu hr { border:0; border-top:1px solid var(--uiline); margin:4px 2px; }
+  #menu .seg { display:flex; background:var(--ui2); border-radius:3px; padding:2px; margin:2px 4px 4px; }
+  #menu .seg div { flex:1; text-align:center; padding:3px 0; border-radius:2px; cursor:pointer; font-size:12px; color:var(--uimut); transition:background .08s, color .08s; }
+  #menu .seg div.on { background:var(--ui); color:var(--uifg); box-shadow:0 1px 2px rgba(0,0,0,.15); }
+  #menu .seg div:hover { color:var(--uifg); }
+</style></head>
+<body>
+<div id="card">
+  <div class="title">
+    <b id="t1" title="Double-click to rename. Clear to use the project name.">Work Timer</b><span id="t2">…</span>
+  </div>
+  <div class="winbtns">
+      <div id="setBtn" title="Settings"><svg viewBox="0 0 16 16" class="cog" style="width:13px;height:13px"><path fill-rule="evenodd" d="M13.49 6.89 L15.34 7.04 L15.34 8.96 L13.49 9.11 L12.67 11.09 L13.87 12.51 L12.51 13.87 L11.09 12.67 L9.11 13.49 L8.96 15.34 L7.04 15.34 L6.89 13.49 L4.91 12.67 L3.49 13.87 L2.13 12.51 L3.33 11.09 L2.51 9.11 L0.66 8.96 L0.66 7.04 L2.51 6.89 L3.33 4.91 L2.13 3.49 L3.49 2.13 L4.91 3.33 L6.89 2.51 L7.04 0.66 L8.96 0.66 L9.11 2.51 L11.09 3.33 L12.51 2.13 L13.87 3.49 L12.67 4.91Z M8 5.6a2.4 2.4 0 1 0 0.001 0Z"/></svg></div>
+      <div id="minBtn" title="Minimise"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></div>
+      <div id="closeBtn" class="x" title="Exit (stops tracking)"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></div>
+  </div>
+  <div class="timer" id="timer" title="Click: Active, Idle, Away. Double-click a number to edit it.">
+    <div class="lab"><span id="view">ACTIVE</span><i id="now">stopped</i></div>
+    <div class="clock" id="clock">0<small>.00</small></div>
+  </div>
+  <div class="modes" id="modes"></div>
+  <div id="rows"></div>
+  <div id="info"></div>
+  <div id="strip"><div><div class="strip"><input id="name" placeholder="Segment name" spellcheck="false"><button class="btn" id="split">Start</button></div></div></div>
+</div>
+<div id="menu"></div>
+<script>
+const STATES = ['active', 'idle', 'away'];
+const COL = { active: 'var(--green)', idle: 'var(--yellow)', away: 'var(--red)' };
+const PRESETS = ['Importing', 'Syncing', 'Cutting', 'Sound', 'Colour', 'Graphics', 'Captions', 'Exporting', 'Revisions'];
+const MAXV = [999, 59, 59], ROW_H = 26, STRIP_H = 41;
+const $ = (id) => document.getElementById(id);
+const setHtml = (el, html) => { if (el._html !== html) { el._html = html; el.innerHTML = html; } };   // only when it changed, so clicks land
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const p2 = (n) => String(n).padStart(2, '0');
+const hms = (sec) => { const s = Math.floor(Math.max(0, sec)); return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60]; };
+const rowTime = (sec) => { const [h, m, s] = hms(sec); return h ? `${h}:${p2(m)}:${p2(s)}` : `${m}:${p2(s)}`; };
+
+let snap = null, look = { hundredths: true, always_hours: false, bars: true, presets: PRESETS, rows: 7 };
+let view = localStorage.getItem('wtView') || 'active';
+let edit = null;      // typing a time: { key, f:[h,m,s], orig, sel, fresh, n }
+let naming = null;    // renaming: { el, target, before }
+let holdUntil = 0;    // right after a click the times aren't redrawn for a moment, so a double-click lands on the part you clicked
+
+const darkOS = matchMedia('(prefers-color-scheme: dark)');
+let lookKey = '';
+function applyLook(d) {
+  if (!d) return;
+  look = { ...look, ...d };
+  const key = JSON.stringify([d.colors, d.rows, d.appearance, d.transparent, d.show_title, d.show_timer, d.show_modes, d.show_segments,
+    d.show_percent, d.split_on_hover, darkOS.matches, d.compare, d.pay_time, d.show_budget, d.show_pay, d.templates]);
+  if (key === lookKey) return;          // arrives every second: only touch the page when something changed
+  lookKey = key;
+  const root = document.documentElement, r = root.style;
+  if (d.colors) { r.setProperty('--green', d.colors.active); r.setProperty('--yellow', d.colors.idle); r.setProperty('--red', d.colors.away); }
+  const mode = d.appearance === 'system' ? (darkOS.matches ? 'dark' : 'light') : (d.appearance || 'dark');
+  root.classList.toggle('light', mode === 'light' && !d.transparent);   // Transparent has one look of its own: light text, dark edge
+  root.classList.toggle('clear', !!d.transparent);
+  const c = $('card').classList, on = (k) => d[k] !== false;
+  c.toggle('no-title', !on('show_title')); c.toggle('no-timer', !on('show_timer')); c.toggle('no-modes', !on('show_modes'));
+  c.toggle('no-segs', !on('show_segments')); c.toggle('no-pc', !on('show_percent')); c.toggle('no-strip', !on('split_on_hover'));
+  $('rows').style.height = look.rows * ROW_H + 'px';
+  fit();
+}
+darkOS.addEventListener('change', () => { lookKey = ''; applyLook(look); });   // Windows switched dark/light
+wt.onSnap((s) => { snap = s; applyLook(s.display); });
+wt.onSettings((s) => applyLook({ ...look, ...s, colors: look.colors }));
+
+function shown(key, now, seg) {  // last saved value + time since, if that's what you're doing now
+  const base = ((seg || snap.totals) || {})[key] || 0, age = now - snap.updated;
+  return base + (snap.state === key && age < 5 ? Math.max(0, age) : 0);
+}
+const send = (cmd) => wt.send(cmd);
+
+// A time as parts you can double-click: LiveSplit format normally (3.45, 2:05.50, 1:02:03.07), H:MM:SS while typing.
+function timeHtml(key, sec, big) {
+  if (edit && edit.key === key) {
+    const [h, m, s] = edit.f;
+    return [[h, 0], [':'], [p2(m), 1], [':'], [p2(s), 2]].map(([t, f]) => f == null ? t : `<span class="p${f === edit.sel ? ' on' : ''}" data-f="${f}" data-key="${key}">${t}</span>`).join('');
+  }
+  sec = Math.max(0, sec);
+  const [h, m, s] = hms(sec), cs = p2(Math.floor(sec * 100) % 100), hund = big && look.hundredths;
+  const bits = (h || (big && look.always_hours)) ? [[h, 0], [p2(m), 1], [p2(s), 2]] : (m || !hund) ? [[m, 1], [p2(s), 2]] : [[s, 2]];
+  return bits.map(([t, f]) => `<span class="p" data-f="${f}" data-key="${key}">${t}</span>`).join(':') + (hund ? `<small>.${cs}</small>` : '');
+}
+
+function split(name) {
+  name = (name == null ? $('name').value : name).trim();
+  if (!name && snap && snap.run && snap.run.next) name = snap.run.next;   // planned splits: Split goes to the next one
+  if (name) { send({ cmd: 'split', name }); $('name').value = ''; }
+  else if (snap && snap.segment) send({ cmd: 'end' });
+  else $('name').focus();
+}
+
+// ---- what each on-screen time is: 'total:active', 'run:idle', 'seg:3:away'
+function targetOf(key) { const [kind, a, b] = key.split(':'); return kind === 'seg' ? { kind, i: +a, k: b } : { kind, k: a }; }
+function valueOf(key, now) {
+  const t = targetOf(key);
+  if (!snap) return 0;
+  if (t.kind === 'total') return shown(t.k, now);
+  if (t.kind === 'run') return snap.segment ? shown(t.k, now, snap.segment) : 0;
+  const r = (snap.segments || []).find((x) => x.i === t.i);
+  return r ? r[t.k] : 0;
+}
+
+// ---- typing a time in place
+function startEdit(key, field) {
+  commitName(); commitEdit();
+  const f = hms(valueOf(key, Date.now() / 1000));
+  edit = { key, f, orig: f.slice(), sel: field, fresh: true, n: 0 };
+  setHover();
+}
+function commitEdit() {
+  const e = edit; edit = null;
+  setHover();
+  if (!e || e.f.join() === e.orig.join()) return;
+  const v = e.f[0] * 3600 + e.f[1] * 60 + e.f[2], t = targetOf(e.key);
+  if (t.kind === 'total') send({ cmd: 'set_total', state: t.k, value: v });
+  else if (t.kind === 'run') send({ cmd: 'edit_running', [t.k]: v });
+  else send({ cmd: 'edit_seg', i: t.i, [t.k]: v });
+}
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && menuOpen()) { closeMenu(); return; }
+  if (!edit) return;
+  const e = edit, i = e.sel;
+  if (/^[0-9]$/.test(ev.key)) {
+    let n = e.fresh ? +ev.key : e.f[i] * 10 + +ev.key;
+    if (n > MAXV[i]) n = +ev.key;
+    e.f[i] = n; e.fresh = false; e.n++;
+    if (i > 0 && i < 2 && e.n >= 2) Object.assign(e, { sel: i + 1, fresh: true, n: 0 });
+  } else if (ev.key === 'Backspace') { e.f[i] = e.fresh ? 0 : Math.floor(e.f[i] / 10); e.fresh = false; }
+  else if (ev.key === 'Delete') { e.f[i] = 0; e.fresh = false; }
+  else if (ev.key === 'ArrowLeft' || (ev.key === 'Tab' && ev.shiftKey)) Object.assign(e, { sel: Math.max(0, i - 1), fresh: true, n: 0 });
+  else if (ev.key === 'ArrowRight' || ev.key === 'Tab' || ev.key === ':') Object.assign(e, { sel: Math.min(2, i + 1), fresh: true, n: 0 });
+  else if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') { e.f[i] = (e.f[i] + (ev.key === 'ArrowUp' ? 1 : MAXV[i])) % (MAXV[i] + 1); e.fresh = true; }
+  else if (ev.key === 'Enter') commitEdit();
+  else if (ev.key === 'Escape') { edit = null; setHover(); }
+  else return;
+  ev.preventDefault();
+});
+
+// ---- renaming in place
+function startName(el, target) {
+  commitEdit(); commitName();
+  naming = { el, target, before: el.textContent };
+  el.contentEditable = 'true';
+  el.focus();
+  const r = document.createRange(); r.selectNodeContents(el);
+  const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  el.onkeydown = (ev) => {
+    if (ev.key === 'Enter') { ev.preventDefault(); commitName(); }
+    if (ev.key === 'Escape') { ev.preventDefault(); el.textContent = naming.before; commitName(true); }
+  };
+  el.onblur = () => commitName();
+  setHover();
+}
+function commitName(cancel) {
+  const n = naming; naming = null;
+  setHover();
+  if (!n) return;
+  n.el.contentEditable = 'false'; n.el.onblur = null;
+  const name = n.el.textContent.trim();
+  if (cancel) return;
+  if (n.target === 'title') { if (name !== n.before || !name) send({ cmd: 'title', name }); }
+  else if (!name) return;
+  else if (n.target === 'run') send({ cmd: 'rename', name });
+  else send({ cmd: 'edit_seg', i: n.target, name });
+}
+
+// ---- picture
+function paint() {
+  const now = Date.now() / 1000;
+  if (Date.now() < holdUntil && !edit) return;
+  if (!snap) return;
+  const live = now - snap.updated < 10;
+  const state = live ? snap.state : null;
+  const colour = state ? COL[state] : (live && (snap.reason === 'left' || snap.reason === 'away_off') ? 'var(--red)' : 'var(--grey)');
+  if (!naming || naming.target !== 'title') $('t1').textContent = snap.title || 'Work Timer';
+  const client = state ? snap.client : snap.last_client;
+  $('t2').textContent = !live ? 'Not connected' : !state
+    ? ({ left: 'Paused · no input', away_off: 'Paused · program in background' }[snap.reason] || 'Paused · no program open')
+    : [client && client !== '(no project open)' && client !== snap.title ? client : '', snap.app].filter(Boolean).join(' · ');
+  const tk = `total:${view}`;
+  setHtml($('clock'), timeHtml(tk, shown(view, now), true));
+  $('clock').style.color = edit && edit.key === tk ? '#fff' : colour;
+  $('view').textContent = view.toUpperCase(); $('view').style.color = COL[view];
+  $('now').textContent = edit ? '0–9 · ← → · Enter' : ({ active: 'active', idle: 'idle', away: 'away' }[state] || 'paused');
+  $('now').style.color = edit ? 'var(--grey)' : colour;
+  setHtml($('modes'), STATES.map((k) => `<div data-k="${k}" class="${k === view ? 'on' : ''}" style="${k === view ? `border-bottom-color:${COL[k]}` : ''}">
+    <span style="color:${COL[k]}">${k[0].toUpperCase()}</span><span>${rowTime(shown(k, now))}</span></div>`).join(''));
+  paintInfo(now, live);
+  if (naming && naming.target !== 'title') return;   // don't redraw the row you're typing a name into
+  const seg = snap.segment;
+  if (snap.run && look.show_segments !== false) { paintRun(now, state); return; }
+  const rows = (snap.segments || []).map((r) => ({ r, cur: false })).concat(seg ? [{ r: seg, cur: true }] : []).slice(-look.rows);
+  setHtml($('rows'), rows.length ? rows.map(({ r, cur }) => {
+    const vals = Object.fromEntries(STATES.map((k) => [k, cur ? shown(k, now, seg) : r[k]]));
+    const total = vals.active + vals.idle + vals.away;
+    const key = cur ? `run:${view}` : `seg:${r.i}:${view}`;
+    const tc = cur && state === view && view !== 'active' ? COL[view] : cur ? '#fff' : 'var(--fg)';
+    const tools = cur ? '' : `<span class="tools"><span class="del" data-del="${r.i}" title="Delete">✕</span><span data-add="${r.i + 1}" title="Insert below">+</span></span>`;
+    return `<div class="row${cur ? ' cur' : ''}"><span class="n" data-name="${cur ? 'run' : r.i}">${esc(r.name)}</span>${tools}`
+      + (look.bars ? `<span class="pbar"><i style="width:${total >= 1 && vals[view] > 0 ? Math.max(5, 100 * vals[view] / total) : 0}%"></i></span>` : '')
+      + `<span class="pc">${total >= 1 ? Math.round(100 * vals[view] / total) + '%' : ''}</span><span class="t" style="color:${tc}">${timeHtml(key, vals[view], false)}</span></div>`;
+  }).join('') : `<div class="empty">No segments today<br>${look.split_on_hover === false ? 'Right-click to start one' : 'Type a name below to start'}</div>`);
+  $('split').textContent = seg || $('name').value.trim() ? 'Split' : 'Start';
+  $('name').placeholder = 'Segment name';
+}
+// the time since the last snapshot, while it counts on this project (so the run, budget and pay tick live)
+const liveExtra = (now) => ((snap.state === 'active' || (snap.basis === 'all' && snap.state)) && snap.project === snap.pproject && snap.client === snap.pclient ? Math.max(0, Math.min(5, now - snap.updated)) : 0);
+const delta = (d) => { const a = Math.abs(d), s = d < 0 ? '−' : '+'; return a < 60 ? `${s}${Math.round(a)}` : `${s}${rowTime(a)}`; };
+function paintRun(now, state) {
+  const run = snap.run, seg = snap.segment, extra = snap.state === 'active' ? liveExtra(now) : 0;   // splits are active time
+  const items = run.items.map((it) => (it.state === 'current' ? { ...it, time: it.time + extra, delta: it.comp != null && it.time + extra > it.comp ? it.time + extra - it.comp : null } : it));
+  const fit = Math.max(1, look.rows), cur = Math.max(0, items.findIndex((x) => x.state === 'current' || x.state === 'next'));
+  const start = Math.max(0, Math.min(cur - 1, items.length - fit));   // keep the current split in view, with one done above it
+  const shownItems = items.slice(start, start + fit);
+  const rows = shownItems.map((it) => {
+    const cls = it.state === 'current' ? ' cur' : it.state === 'next' ? ' next' : it.state === 'extra' ? ' extra' : '';
+    const d = it.delta == null ? '' : `<span class="d ${it.delta <= 0 ? 'ahead' : 'behind'}">${delta(it.delta)}</span>`;
+    const t = it.state === 'next' ? (it.comp != null ? rowTime(it.comp) : '—') : rowTime(it.time);
+    return `<div class="row${cls}"${it.comp != null ? ` title="${run.compare === 'best' ? 'Best' : 'Average'} ${rowTime(it.comp)}"` : ''}><span class="n">${esc(it.name)}</span>${d || '<span class="d"></span>'}<span class="t">${t}</span></div>`;
+  });
+  setHtml($('rows'), rows.join(''));
+  $('split').textContent = seg ? (run.next ? 'Split' : 'Finish') : 'Start';
+  $('name').placeholder = run.next ? `Next: ${run.next}` : 'Segment name';
+}
+const hm = (sec) => { const m = Math.floor(Math.max(0, sec) / 60); return `${Math.floor(m / 60)}:${p2(m % 60)}`; };
+const cash = (c, v) => `${/^[A-Za-z]/.test(c) ? '' : c}${v >= 100 ? Math.round(v).toLocaleString() : v.toFixed(2).replace(/\.00$/, '')}${/^[A-Za-z]/.test(c) ? ' ' + c : ''}`;
+function paintInfo(now, live) {
+  const parts = [], extra = live ? liveExtra(now) : 0;
+  const basis = snap.basis === 'all' ? 'all time' : 'active time';
+  if (look.show_budget !== false && snap.budget) {
+    const used = snap.budget.used + extra, pct = used / snap.budget.total, over = pct > 1;
+    parts.push(`<div class="l${over ? ' over' : ''}" title="Budget, ${basis}"><span>Budget</span><span class="bud"><i style="width:${Math.min(100, pct * 100)}%"></i></span>
+      <span class="r"><b>${hm(used)}</b> / ${hm(snap.budget.total)}</span></div>`);
+  }
+  if (look.show_pay !== false && snap.pay) {
+    const p = snap.pay, used = p.used + extra, actual = used >= 60 ? p.amount / (used / 3600) : null;
+    const cls = actual == null || p.planned == null ? '' : actual >= p.planned ? 'up' : 'down';
+    parts.push(`<div class="l" title="Pay ÷ ${basis}${p.planned != null ? ', and ÷ budget' : ''}"><span>${cash(p.currency, p.amount)}</span>
+      <span class="r"><b class="${cls}">${actual == null ? '–' : cash(p.currency, actual)}/h</b>${p.planned != null ? ` · budget ${cash(p.currency, p.planned)}/h` : ''}</span></div>`);
+  }
+  const html = parts.join('');
+  setHtml($('info'), html);
+  $('info').classList.toggle('on', !!html);
+}
+function loop() { paint(); requestAnimationFrame(loop); }
+
+// ---- the window is exactly as tall as the timer with the split box open; below the box it lets clicks through
+let lastFit = 0;
+function fit() {
+  $('rows').style.height = look.rows * ROW_H + 'px';
+  const card = $('card').offsetHeight - $('strip').offsetHeight + STRIP_H;
+  const menu = menuOpen() ? $('menu').offsetTop + $('menu').offsetHeight + 6 : 0;   // the menu may hang below the timer
+  const h = Math.max(card, menu);
+  if (h !== lastFit) { lastFit = h; wt.fit(h); }
+}
+new ResizeObserver(fit).observe(document.getElementById('card'));
+let catching = null;   // does the window take clicks right now (true over the timer, false over the empty space below it)
+function setCatching(on) { if (on !== catching) { catching = on; wt.mouseThrough(!on); } }
+document.addEventListener('mousemove', (e) => setCatching(!!e.target.closest('#card, #menu')));
+
+// ---- hover: split box and window buttons
+let hovering = false;
+function setHover() {
+  const card = $('card');
+  card.classList.toggle('hover', hovering);
+  const keep = !!(document.activeElement === $('name') || $('name').value.trim() || edit || naming || menuOpen());
+  card.classList.toggle('keep', keep);
+}
+$('card').addEventListener('mouseenter', () => { hovering = true; setHover(); });
+$('card').addEventListener('mouseleave', () => {
+  hovering = false; setHover();
+  if (!menuOpen() && !press) setCatching(false);   // the folded-up space lets clicks through at once
+});
+$('name').addEventListener('focus', setHover);
+$('name').addEventListener('blur', setHover);
+$('name').addEventListener('input', setHover);
+
+// ---- dragging the timer anywhere that isn't a button, a box or something you're editing
+let press = null, dragged = false;
+document.addEventListener('mousedown', (e) => {
+  holdUntil = Date.now() + 600;
+  if (e.button !== 0) return;
+  if (!e.target.closest('#menu')) closeMenu();
+  if (e.target.closest('input, button, .winbtns, .tools, #menu, [contenteditable="true"]') || edit) return;
+  press = { x: e.screenX, y: e.screenY }; dragged = false;
+  wt.drag('start', e.clientX, e.clientY);   // the spot you grabbed, so the timer follows from the first pixel
+}, true);
+document.addEventListener('mousemove', (e) => {
+  if (!press || !(e.buttons & 1)) return;
+  if (!dragged && Math.hypot(e.screenX - press.x, e.screenY - press.y) > 3) dragged = true;
+  if (dragged) wt.drag('move');
+});
+document.addEventListener('mouseup', () => {
+  if (press) wt.drag('end');   // also puts it exactly where the mouse let go
+  if (dragged) setTimeout(() => { dragged = false; }, 0);
+  press = null;
+});
+
+// ---- right-click menu
+const ICON = {
+  end: '<svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>',
+  add: '<svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>',
+  budget: '<svg viewBox="0 0 16 16"><path d="M4.5 2.5h7M4.5 13.5h7M5.5 2.5c0 3.5 5 3.5 5 5.5s-5 2-5 5.5M10.5 2.5c0 3.5-5 3.5-5 5.5s5 2 5 5.5"/></svg>',
+  pay: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M9.8 6.1c-.4-.6-1-.9-1.8-.9-1 0-1.8.5-1.8 1.3 0 1.9 3.7.9 3.7 2.9 0 .8-.8 1.4-1.9 1.4-.9 0-1.6-.4-2-1M8 4.2v1M8 10.8v1"/></svg>',
+  gear: '<svg viewBox="0 0 16 16" class="cog"><path fill-rule="evenodd" d="M13.49 6.89 L15.34 7.04 L15.34 8.96 L13.49 9.11 L12.67 11.09 L13.87 12.51 L12.51 13.87 L11.09 12.67 L9.11 13.49 L8.96 15.34 L7.04 15.34 L6.89 13.49 L4.91 12.67 L3.49 13.87 L2.13 12.51 L3.33 11.09 L2.51 9.11 L0.66 8.96 L0.66 7.04 L2.51 6.89 L3.33 4.91 L2.13 3.49 L3.49 2.13 L4.91 3.33 L6.89 2.51 L7.04 0.66 L8.96 0.66 L9.11 2.51 L11.09 3.33 L12.51 2.13 L13.87 3.49 L12.67 4.91Z M8 5.6a2.4 2.4 0 1 0 0.001 0Z"/></svg>',
+  folder: '<svg viewBox="0 0 16 16"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/></svg>',
+  min: '<svg viewBox="0 0 16 16"><path d="M3 8h10"/></svg>',
+  close: '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+  update: '<svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.8h-2.8"/></svg>',
+};
+let updateReady = null;   // a newer version is downloaded: the menu offers a restart
+wt.onUpdate((v) => { updateReady = v; });
+wt.getUpdate().then((v) => { updateReady = v; });
+const menuOpen = () => $('menu').classList.contains('open');
+function closeMenu() { if (!menuOpen()) return; $('menu').classList.remove('open'); setHover(); setTimeout(fit, 120); }
+function openMenu(x, y) {
+  const names = [...new Set(((snap && snap.names) || []).concat(look.presets || PRESETS))].slice(0, 10);
+  const seg = snap && snap.segment;
+  const tpls = look.templates || [], proj = snap && snap.hasProject ? snap.pproject || snap.pclient : '';
+  $('menu').innerHTML = `<div class="h">${seg ? 'Split' : 'Start'}</div>
+    <div class="chips">${names.map((n) => `<span data-n="${esc(n)}">${esc(n)}</span>`).join('')}</div>
+    ${seg ? `<div class="it" data-a="end">${ICON.end}End segment</div>` : ''}
+    <div class="it" data-a="add">${ICON.add}Insert segment</div>
+    ${proj ? `<hr><div class="h">Project<em>${esc(proj)}</em></div>
+    <div class="chips">${tpls.map((t) => `<span data-tpl="${esc(t)}">${esc(t)}</span>`).join('')}${snap.run ? '<span data-tpl="">No splits</span>' : ''}${tpls.length ? '' : '<span data-a="settings">New template…</span>'}</div>
+    <div class="it" data-a="budget">${ICON.budget}Budget…<span class="v">${snap.budget ? hm(snap.budget.total) : ''}</span></div>
+    <div class="it" data-a="pay">${ICON.pay}Pay…<span class="v">${snap.pay ? cash(snap.pay.currency, snap.pay.amount) : ''}</span></div>` : ''}
+    <hr><div class="seg">${STATES.map((k) => `<div data-v="${k}" class="${k === view ? 'on' : ''}">${k[0].toUpperCase() + k.slice(1)}</div>`).join('')}</div><hr>
+    ${updateReady ? `<div class="it upd" data-a="update" title="${typeof updateReady === 'string' ? 'Version ' + esc(updateReady) : ''}">${ICON.update}Restart to update</div>` : ''}
+    <div class="it" data-a="settings">${ICON.gear}Settings…</div>
+    <div class="it" data-a="folder">${ICON.folder}Open splits folder</div>
+    <div class="it" data-a="min">${ICON.min}Minimise</div>
+    <div class="it danger" data-a="quit">${ICON.close}Exit</div>`;
+  const m = $('menu');
+  m.classList.add('open');
+  const w = m.offsetWidth, h = m.offsetHeight;
+  const left = Math.max(4, Math.min(x, innerWidth - w - 4)), top = Math.max(4, y);   // the window grows to fit it
+  m.style.left = left + 'px'; m.style.top = top + 'px';
+  m.style.transformOrigin = `${x - left}px ${y - top}px`;
+  setHover();
+  fit();
+}
+document.addEventListener('contextmenu', (e) => { e.preventDefault(); commitEdit(); commitName(); openMenu(e.clientX, e.clientY); });
+// Budget… and Pay… turn into a box in place: Enter sets it (empty or 0 clears), Esc closes. The main process reads what
+// you typed and answers with the next snapshot; if it couldn't read it, the box stays open and shakes.
+const FIELDS = {
+  budget: { cmd: 'set_budget', hint: 'e.g. 6h, 4:30, 90m', value: () => (snap.budget ? hm(snap.budget.total) : ''), now: () => snap.budget && snap.budget.total },
+  pay: { cmd: 'set_pay', hint: 'e.g. $500', value: () => (snap.pay ? cash(snap.pay.currency, snap.pay.amount) : ''), now: () => snap.pay && `${snap.pay.currency}${snap.pay.amount}` },
+};
+function openField(kind, item) {
+  const f = FIELDS[kind];
+  item.outerHTML = `<div class="it field"><input id="fieldIn" data-kind="${kind}" placeholder="${f.hint}" value="${esc(f.value())}" spellcheck="false"></div>`;
+  $('fieldIn').focus(); $('fieldIn').select(); fit();
+}
+$('menu').addEventListener('keydown', (e) => {
+  if (e.target.id !== 'fieldIn') return;
+  if (e.key === 'Escape') return closeMenu();
+  if (e.key !== 'Enter') return;
+  const el = e.target, f = FIELDS[el.dataset.kind], before = JSON.stringify(f.now()), text = el.value.trim();
+  send({ cmd: f.cmd, text });
+  setTimeout(() => {   // changed, or cleared on purpose: done; otherwise it wasn't readable
+    if (JSON.stringify(f.now()) !== before || !text || text === '0' || text === f.value()) closeMenu();
+    else { el.classList.remove('bad'); void el.offsetWidth; el.classList.add('bad'); el.select(); }
+  }, 1300);
+});
+$('menu').addEventListener('click', (e) => {
+  if (e.target.id === 'fieldIn') return;
+  const tp = e.target.closest('[data-tpl]');
+  if (tp) { send(tp.dataset.tpl ? { cmd: 'set_plan', template: tp.dataset.tpl } : { cmd: 'set_plan', splits: null }); closeMenu(); return; }
+  const fd = e.target.closest('[data-a="budget"], [data-a="pay"]');
+  if (fd) return openField(fd.dataset.a, fd);
+  const n = e.target.closest('[data-n]'), a = e.target.closest('[data-a]'), v = e.target.closest('[data-v]');
+  if (n) split(n.dataset.n);
+  if (v) setView(v.dataset.v);
+  if (a) ({
+    end: () => send({ cmd: 'end' }),
+    add: () => addSegment(((snap && snap.segments) || []).length ? snap.segments[snap.segments.length - 1].i + 1 : 0),
+    settings: () => wt.openSettings(), update: () => wt.installUpdate(), folder: () => wt.openFolder(), min: () => wt.minimize(), quit: () => wt.quit(),
+  })[a.dataset.a]();
+  closeMenu();
+});
+
+function addSegment(at) {
+  send({ cmd: 'insert_seg', i: at, name: 'New segment' });
+  setTimeout(() => { holdUntil = 0; paint(); const el = document.querySelector(`[data-name="${at}"]`); if (el) startName(el, at); }, 120);
+}
+
+// ---- clicks: one click switches the mode, a double-click on a time part or a name edits it
+let viewBefore = view;
+function setView(v) { view = v; localStorage.setItem('wtView', v); holdUntil = 0; paint(); }   // draw now, not on the next frame
+document.addEventListener('click', (ev) => {
+  if (dragged) return;
+  const part = ev.target.closest('.p');
+  if (edit) {                                   // while typing a time: click another part of it, or anywhere to keep it
+    if (part && part.dataset.key === edit.key) Object.assign(edit, { sel: +part.dataset.f, fresh: true, n: 0 });
+    else commitEdit();
+    return;
+  }
+  if (ev.target.closest('#timer')) {
+    if (ev.detail === 2) {                      // a double-click: the first click switched the mode, so put it back and edit
+      setView(viewBefore);
+      const part = (document.elementFromPoint(ev.clientX, ev.clientY) || ev.target).closest('.p');
+      return startEdit(`total:${view}`, part ? +part.dataset.f : 2);
+    }
+    if (ev.detail <= 1) { viewBefore = view; setView(STATES[(STATES.indexOf(view) + 1) % 3]); }   // switches at once
+  }
+});
+document.addEventListener('dblclick', (ev) => {
+  getSelection().removeAllRanges();
+  if (!ev.target.isConnected || ev.target.closest('#timer')) return;   // the big timer is handled on its second click
+  if (ev.target.closest('.winbtns, .tools, input, button')) return;
+  const part = ev.target.closest('.p');
+  if (part) return startEdit(part.dataset.key, +part.dataset.f);
+  const t = ev.target.closest('.row .t');
+  if (t) { const p = t.querySelector('.p:last-child'); if (p) return startEdit(p.dataset.key, 2); }
+  const n = ev.target.closest('[data-name]');
+  if (n) return startName(n, n.dataset.name === 'run' ? 'run' : +n.dataset.name);
+  if (ev.target.closest('#t1')) return startName($('t1'), 'title');
+});
+$('modes').addEventListener('mousedown', (e) => { const d = e.target.closest('[data-k]'); if (d && e.button === 0) setView(d.dataset.k); });   // on press: instant
+$('rows').addEventListener('click', (e) => {
+  const d = e.target.closest('[data-del]'), a = e.target.closest('[data-add]');
+  if (d) send({ cmd: 'delete_seg', i: +d.dataset.del });
+  if (a) addSegment(+a.dataset.add);
+});
+$('split').addEventListener('click', () => split());
+$('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') split(); if (e.key === 'Escape') { $('name').value = ''; $('name').blur(); } });
+$('setBtn').addEventListener('click', () => wt.openSettings());
+$('minBtn').addEventListener('click', () => wt.minimize());
+$('closeBtn').addEventListener('click', () => wt.quit());
+
+wt.snap().then((s) => { if (s) { snap = s; applyLook(s.display); } fit(); });
+addEventListener('load', fit);
+document.fonts && document.fonts.ready.then(fit);
+requestAnimationFrame(loop);
+</script>
+</body></html>

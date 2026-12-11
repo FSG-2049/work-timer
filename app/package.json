@@ -1,0 +1,34 @@
+{
+  "name": "work-timer",
+  "productName": "Work Timer",
+  "version": "1.0.0",
+  "description": "A speedrun-style work timer for video editors: active, idle and away time per project, with splits, budgets and pay.",
+  "main": "src/main.js",
+  "author": "FSG-2049",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/",
+    "dist": "electron-builder --config electron-builder.config.js --win nsis --x64 --publish never && npm run panel",
+    "release": "electron-builder --config electron-builder.config.js --win nsis --x64 --publish always",
+    "panel": "powershell -NoProfile -ExecutionPolicy Bypass -File ../tools/pack-panel.ps1"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "koffi": "^3.5.0"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "allowScripts": {
+    "koffi@3.5.0": true,
+    "electron-winstaller": false
+  },
+  "homepage": "https://github.com/FSG-2049/work-timer",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/FSG-2049/work-timer.git"
+  }
+}
