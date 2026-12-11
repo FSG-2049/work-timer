@@ -174,6 +174,8 @@ class Tracker {
     this.cur = null;        // [state, app, client, project] right now, or null
     this.reason = 'none';   // why nothing counts: 'none' (no app open), 'left' (away from the PC), 'away_off'
     this.last = null;
+    this.hold = null;       // you clicked the clock: 'pause' = nothing counts, 'run' = counts as active; null = automatic
+    this.auto = null;       // what the screen says, before your click
     this.seg = null;
     this.savedAt = 0;
     this.lastProj = this.lastProj || ['', '', ''];   // [app, client, project] last seen, so the title stays while you're away
@@ -207,16 +209,37 @@ class Tracker {
       this.flush();
       this.saveDay(now);
       this.day = d; this.tot = zeros(); this.segs = [];
+      if (this.hold === 'run') this.hold = null;   // a start you forgot doesn't run on into the next day
     }
     let key;
-    if (own && this.cur) key = this.cur;             // clicking the timer isn't leaving Premiere
+    if (own && this.auto) key = this.auto;           // clicking the timer isn't leaving Premiere
     else if (c && c[2] === 'away' && !this.settings.s.count_away) { key = null; this.reason = 'away_off'; }
     else if (c) { const [app, title, state] = c; key = [state, app, ...projectOf(app, title)]; }
     else { key = null; this.reason = reason; }
+    this.auto = key;
+    if (this.hold === 'run' && key && key[0] === 'active' && !own) this.hold = null;   // you're editing now: back to automatic
+    key = this.held(key);
     this.cur = key;
     if (key && key[2] !== NO_PROJECT) this.lastProj = key.slice(1);
     if (key) this.checkTemplate(key);
     if (now - this.flushedAt >= FLUSH) { this.flushedAt = now; this.flush(); }
+  }
+
+  /** Your start/pause on top of what the screen says. Started: active time on the project in front, else the last one. */
+  held(key) {
+    if (this.hold === 'pause') { this.reason = 'held'; return null; }
+    if (this.hold !== 'run' || (key && key[0] === 'active')) return key;
+    if (key && key[2] !== NO_PROJECT) return ['active', ...key.slice(1)];
+    const [app, client, project] = this.lastProj;
+    return ['active', app || (key && key[1]) || 'Work Timer', client || NO_PROJECT, client ? project : ''];
+  }
+
+  /** A click on the clock: pause it if it's counting, start it if it isn't. The next click hands it back to the screen. */
+  toggle() {
+    const counting = !!(this.cur && this.cur[0] === 'active'), autoOn = !!(this.auto && this.auto[0] === 'active');
+    this.hold = counting ? (autoOn ? 'pause' : null) : (autoOn ? null : 'run');
+    this.cur = this.held(this.auto);
+    if (this.cur && this.cur[2] !== NO_PROJECT) this.lastProj = this.cur.slice(1);
   }
 
   /** A project seen for the first time gets your default template (only real projects from the built-in apps). */
@@ -304,6 +327,7 @@ class Tracker {
     const name = String((cmd && cmd.name) || '').trim().slice(0, 60);
     const what = cmd && cmd.cmd;
     let changed = true;
+    if (what === 'toggle') { this.toggle(); return; }
     if ((what === 'split' || what === 'end') && this.seg) {
       const s = this.seg;
       const row = { date: dayOf(s.start), start: iso(s.start), end: iso(now), name: s.name, client: s.client, project: s.project,
@@ -398,7 +422,7 @@ class Tracker {
     const [, lclient, lproject] = this.lastProj;
     const auto = project || lproject || (client === '' || client === NO_PROJECT ? '' : client) || lclient;
     return {
-      updated: now, day: this.day, state: st, reason: st ? null : this.reason, app, client, project, totals: { ...this.tot },
+      updated: now, day: this.day, state: st, reason: st ? null : this.reason, hold: this.hold, app, client, project, totals: { ...this.tot },
       title: this.title || auto, title_custom: !!this.title, last_client: lclient,
       segment: this.seg ? { ...this.seg } : null,
       segments: this.segs.map((r, i) => ({ i, name: r.name, active: +r.active, idle: +r.idle, away: +r.away })).slice(-30),

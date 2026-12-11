@@ -158,7 +158,7 @@
       <div id="minBtn" title="Minimise"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></div>
       <div id="closeBtn" class="x" title="Exit (stops tracking)"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></div>
   </div>
-  <div class="timer" id="timer" title="Click: Active, Idle, Away. Double-click a number to edit it.">
+  <div class="timer" id="timer" title="Click to start or pause. Double-click a number to edit it.">
     <div class="lab"><span id="view">ACTIVE</span><i id="now">stopped</i></div>
     <div class="clock" id="clock">0<small>.00</small></div>
   </div>
@@ -184,6 +184,7 @@ let snap = null, look = { hundredths: true, always_hours: false, bars: true, pre
 let view = localStorage.getItem('wtView') || 'active';
 let edit = null;      // typing a time: { key, f:[h,m,s], orig, sel, fresh, n }
 let naming = null;    // renaming: { el, target, before }
+let clockClick = null, toggledAt = 0;   // a single click on the clock waits a moment, in case it's a double-click
 let holdUntil = 0;    // right after a click the times aren't redrawn for a moment, so a double-click lands on the part you clicked
 
 const darkOS = matchMedia('(prefers-color-scheme: dark)');
@@ -202,6 +203,7 @@ function applyLook(d) {
   root.classList.toggle('clear', !!d.transparent);
   const c = $('card').classList, on = (k) => d[k] !== false;
   c.toggle('no-title', !on('show_title')); c.toggle('no-timer', !on('show_timer')); c.toggle('no-modes', !on('show_modes'));
+  if (!on('show_modes') && view !== 'active') { view = 'active'; localStorage.setItem('wtView', view); }   // no strip to switch back with
   c.toggle('no-segs', !on('show_segments')); c.toggle('no-pc', !on('show_percent')); c.toggle('no-strip', !on('split_on_hover'));
   $('rows').style.height = look.rows * ROW_H + 'px';
   fit();
@@ -322,8 +324,8 @@ function paint() {
   if (!naming || naming.target !== 'title') $('t1').textContent = snap.title || 'Work Timer';
   const client = state ? snap.client : snap.last_client;
   $('t2').textContent = !live ? 'Not connected' : !state
-    ? ({ left: 'Paused · no input', away_off: 'Paused · program in background' }[snap.reason] || 'Paused · no program open')
-    : [client && client !== '(no project open)' && client !== snap.title ? client : '', snap.app].filter(Boolean).join(' · ');
+    ? ({ held: 'Paused by you · click to start', left: 'Paused · no input', away_off: 'Paused · program in background' }[snap.reason] || 'Paused · no program open')
+    : [client && client !== '(no project open)' && client !== snap.title ? client : '', snap.hold === 'run' ? 'started by you' : snap.app].filter(Boolean).join(' · ');
   const tk = `total:${view}`;
   setHtml($('clock'), timeHtml(tk, shown(view, now), true));
   $('clock').style.color = edit && edit.key === tk ? '#fff' : colour;
@@ -543,13 +545,15 @@ document.addEventListener('click', (ev) => {
     else commitEdit();
     return;
   }
-  if (ev.target.closest('#timer')) {
-    if (ev.detail === 2) {                      // a double-click: the first click switched the mode, so put it back and edit
-      setView(viewBefore);
+  if (ev.target.closest('#timer')) {           // a click starts or pauses the timer; a double-click edits the time
+    clearTimeout(clockClick);
+    if (ev.detail === 2) {   // a slow double-click: its first click already went out, so undo it (two toggles cancel out)
+      if (Date.now() - toggledAt < 700) send({ cmd: 'toggle' });
+      toggledAt = 0;
       const part = (document.elementFromPoint(ev.clientX, ev.clientY) || ev.target).closest('.p');
       return startEdit(`total:${view}`, part ? +part.dataset.f : 2);
     }
-    if (ev.detail <= 1) { viewBefore = view; setView(STATES[(STATES.indexOf(view) + 1) % 3]); }   // switches at once
+    if (ev.detail <= 1) clockClick = setTimeout(() => { toggledAt = Date.now(); send({ cmd: 'toggle' }); }, 230);
   }
 });
 document.addEventListener('dblclick', (ev) => {

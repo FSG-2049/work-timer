@@ -45,7 +45,7 @@
 </style></head>
 <body>
   <div class="title"><b id="t1" title="Double-click to give it your own name (clear it to use the project's name again)">Work Timer</b><span id="t2">…</span></div>
-  <div class="timer" id="timer" title="Click: Active / Idle / Away. Double-click hours, minutes or seconds to type a new time">
+  <div class="timer" id="timer" title="Click to start or pause. Double-click hours, minutes or seconds to type a new time">
     <div class="lab"><span id="view">ACTIVE</span><i id="now">paused</i></div>
     <div class="clock" id="clock">0<small>.00</small></div>
   </div>
@@ -203,8 +203,8 @@ function paint() {
   const colour = state ? COL[state] : (live && snap.reason === 'left' ? 'var(--red)' : 'var(--grey)');
   if (!naming || naming.target !== 'title') $('t1').textContent = (snap && snap.title) || 'Work Timer';
   const client = snap ? (state ? snap.client : snap.last_client) : '';
-  $('t2').textContent = !live ? 'Timer not running' : !state ? ({ left: 'Paused · no input', away_off: 'Paused · program in background' }[snap.reason] || 'Paused · no program open')
-    : [client && client !== '(no project open)' && client !== snap.title ? client : '', snap.app].filter(Boolean).join(' · ');
+  $('t2').textContent = !live ? 'Timer not running' : !state ? ({ held: 'Paused by you · click to start', left: 'Paused · no input', away_off: 'Paused · program in background' }[snap.reason] || 'Paused · no program open')
+    : [client && client !== '(no project open)' && client !== snap.title ? client : '', snap.hold === 'run' ? 'started by you' : snap.app].filter(Boolean).join(' · ');
   const tk = `total:${view}`;
   setHtml($('clock'), timeHtml(tk, snap ? shown(view, now) : 0, true));
   $('clock').style.color = edit && edit.key === tk ? '#fff' : colour;
@@ -252,11 +252,14 @@ document.addEventListener('click', (ev) => {
   }
   if (ev.target.closest('#timer')) {
     clearTimeout(clickTimer);
-    clickTimer = setTimeout(() => { view = STATES[(STATES.indexOf(view) + 1) % 3]; localStorage.setItem('wtView', view); }, 260);
+    clickTimer = setTimeout(() => { toggledAt = Date.now(); send({ cmd: 'toggle' }); }, 260);   // start or pause
   }
 });
+let toggledAt = 0;
 document.addEventListener('dblclick', (ev) => {
   clearTimeout(clickTimer);
+  if (ev.target.closest('#timer') && Date.now() - toggledAt < 700) send({ cmd: 'toggle' });   // a slow double-click: undo its first click
+  toggledAt = 0;
   getSelection().removeAllRanges();
   const part = ev.target.closest('.p');
   if (part) return startEdit(part.dataset.key, +part.dataset.f);

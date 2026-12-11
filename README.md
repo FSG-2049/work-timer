@@ -12,7 +12,8 @@ It counts the time you actually spend editing, per client and project, and shows
 ## What it does
 
 - **Counts on its own.** Open a project in Premiere Pro or After Effects and the timer starts. It reads the client
-  and project from the project's folder and file name. You don't need to press start or fill in timesheets.
+  and project from the project's folder and file name. You don't need to fill in timesheets, but you can
+  click the clock to start or pause it yourself.
 - **Active, idle and away time.** Green while you're working, yellow when the program is in front but untouched,
   red when it's open behind another window. Only active time counts as work.
 - **Splits, like LiveSplit.** Plan a project as splits (Sync, Rough cut, Edit, Sound…) and press Split as you go.

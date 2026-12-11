@@ -36,9 +36,9 @@ and use the cog at the top right for Settings.
 From top to bottom:
 
 - **Title**: the project you're on, and what the timer is doing right now.
-- **The big clock**: today's time on this project. It shows active time unless you pick another one.
-- **A · I · A**: today's **Active**, **Idle** and **Away** totals. Click one, or click the big clock, to switch what
-  the clock and the segments show.
+- **The big clock**: today's time on this project. **Click it to start or pause the timer** (see below).
+- **A · I · A**: today's **Active**, **Idle** and **Away** totals. Click one to switch what the clock and the
+  segments show.
 - **Segments or splits**: what you did and how long each took.
 - **Budget and pay**: shown once you've set them (see [Budget and pay](#6-budget-and-pay)).
 
@@ -49,9 +49,25 @@ From top to bottom:
 | Green | **Active** | You're working in a tracked program (Premiere, After Effects…). |
 | Yellow | **Idle** | The program is in front, but you haven't touched the mouse or keyboard for a while (1 minute by default). |
 | Red | **Away** | The program is open, but you're in another window. |
-| Grey | **Paused** | No input at all for 5 minutes (you've left the PC), or no tracked program is open. Nothing counts. |
+| Grey | **Paused** | No input at all for 5 minutes (you've left the PC), no tracked program is open, or you paused it. Nothing counts. |
 
 Only active time counts as work. Idle and away time are kept separately, so you can see where your time went.
+
+### Starting and pausing it yourself
+
+The timer runs on its own, but you can take over at any time: **click the big clock**.
+
+- **While it's counting, a click pauses it.** Nothing counts, even with Premiere in front, until you click again.
+  The title says *Paused by you*. Use this for things you don't want on the clock, like your own projects or a
+  tutorial.
+- **While it isn't counting, a click starts it.** It counts as active time on the current project, whatever is on
+  screen. The title says *started by you*. Use this for work away from your editing programs, like a client call or
+  reviewing a cut on your phone. As soon as you're editing again, it goes back to counting on its own.
+- **Clicking again undoes your start or pause**, and the timer counts on its own again.
+
+A pause stays until you click again, even if you switch windows. Closing or restarting the app (including
+*Restart to update*) clears it. A start you forget about ends at midnight. Double-clicking the clock still edits the time
+(see [Editing times and names](#7-editing-times-and-names)).
 
 <br clear="right">
 
@@ -216,6 +232,8 @@ splits aren't touched.
 The panel puts the same timer inside Premiere Pro or After Effects, as a dockable window. From the panel you can
 switch between active, idle and away, split, use quick names, and edit times and names.
 
+Click the panel's clock to start or pause the timer, the same as in the app.
+
 **The app does the counting.** The panel shows the app's numbers and sends it your splits, so keep the app running.
 If the app isn't running, the panel says so and has a **Start timer** button.
 
@@ -284,6 +302,7 @@ quietly. When one is ready, the right-click menu shows **Restart to update**.
 
 | Problem | Fix |
 |---|---|
+| It says *Paused by you* | You clicked the clock. Click it again to start. |
 | It says *Paused · no program open* while Premiere is open | Check the program is ticked in Settings › General › Tracking. |
 | The client name is wrong | The client comes from the project's folder path (see [How it knows the client and project](#3-how-it-knows-the-client-and-project)). Move the project into a folder named after the client. |
 | The project shows as *(unknown client)* | The project file isn't inside a client folder. |

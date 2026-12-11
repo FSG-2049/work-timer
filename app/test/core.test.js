@@ -170,3 +170,53 @@ test('your own apps count, in a splits file of their own; the built-in list is u
   for (let t = T0 + 20; t <= T0 + 23; t++) t2.poll(t, { exe: 'blender.exe', title: 'x', idle: 1, own: false });
   assert.strictEqual(t2.tot.active, tr.tot.active, 'switched off: nothing more counted');
 });
+
+test('a click on the clock: pause while it counts, start while it doesn\'t, the next click hands back', () => {
+  const dir = tmp(), tr = tracker(dir), A = ['Premiere', PR, 'active'], AWAY = ['Premiere', PR, 'away'];
+  run(tr, T0, 10, A);
+  tr.command({ cmd: 'toggle' }, T0 + 10);                      // pause while editing
+  assert.strictEqual(tr.snapshot(T0 + 10).hold, 'pause');
+  run(tr, T0 + 11, 20, A);
+  assert.ok(Math.abs(tr.tot.active - 10) < 1.01, 'nothing counts while paused, even in Premiere');
+  assert.strictEqual(tr.snapshot(T0 + 31).reason, 'held');
+  run(tr, T0 + 32, 5, AWAY);                                    // still paused in another window
+  tr.command({ cmd: 'toggle' }, T0 + 37);                      // not counting: a click starts it
+  assert.strictEqual(tr.hold, 'run');
+  run(tr, T0 + 38, 20, AWAY);
+  assert.ok(Math.abs(tr.tot.active - 30) < 2.01, 'started: away time counts as active');
+  assert.strictEqual(tr.snapshot(T0 + 58).project, 'Promo', 'on the project you were on');
+  tr.command({ cmd: 'toggle' }, T0 + 58);                      // counting only because you started it: back to automatic
+  assert.strictEqual(tr.hold, null);
+  const before = tr.tot.active;
+  run(tr, T0 + 59, 10, AWAY);
+  assert.ok(Math.abs(tr.tot.active - before) < 1.01, 'automatic again: away is away');
+  tr.command({ cmd: 'toggle' }, T0 + 70);                      // start with no project in front at all
+  run(tr, T0 + 71, 5, null);
+  assert.strictEqual(tr.snapshot(T0 + 76).state, 'active');
+  // clicking the timer window (own) doesn't turn a start into a pause
+  tr.step(T0 + 77, null, true);
+  tr.command({ cmd: 'toggle' }, T0 + 77);
+  assert.strictEqual(tr.hold, null);
+});
+
+test('a start hands back once you\'re editing; a pause stays', () => {
+  const tr = tracker(tmp()), A = ['Premiere', PR, 'active'], AWAY = ['Premiere', PR, 'away'];
+  run(tr, T0, 3, AWAY);
+  tr.command({ cmd: 'toggle' }, T0 + 3);   // start for a call
+  run(tr, T0 + 4, 5, AWAY);
+  assert.strictEqual(tr.hold, 'run');
+  run(tr, T0 + 10, 3, A);                   // back in Premiere, editing
+  assert.strictEqual(tr.hold, null, 'automatic again');
+  tr.command({ cmd: 'toggle' }, T0 + 13);  // so the next click pauses
+  run(tr, T0 + 14, 3, AWAY); run(tr, T0 + 18, 3, A);
+  assert.strictEqual(tr.hold, 'pause', 'a pause survives switching windows');
+});
+
+test('a start you forgot ends at midnight', () => {
+  const late = new Date(2026, 11, 10, 23, 59, 50).getTime() / 1000, tr = tracker(tmp(), late);
+  run(tr, late, 2, ['Premiere', PR, 'away']);
+  tr.command({ cmd: 'toggle' }, late + 2);
+  run(tr, late + 3, 20, null);
+  assert.strictEqual(tr.hold, null);
+  assert.strictEqual(tr.cur, null);
+});
