@@ -55,10 +55,11 @@
   <div class="chips" id="chips"></div>
   <div class="chips"><span id="addSeg">+ Add a segment you forgot</span><span id="openFolder">Open splits files</span></div>
   <div class="hint">Double-click any time or name to change it. Hover a segment for ✕ delete and + add.</div>
-  <div id="warn" class="warn" hidden>The timer isn't running, so nothing is being counted.<br><button id="startBtn" style="margin-top:6px">Start timer</button></div>
+  <div id="warn" class="warn" hidden>Nothing is being counted right now.<br><button id="startBtn" style="margin-top:6px">Open the Work Timer app</button></div>
 <script>
-// Shows what the Work Timer app is counting, from Documents\work-timer\live.json, and sends it your splits and edits.
-// The window does the counting and saving; everything here sends it a command through commands.txt.
+// The Work Timer panel. It counts by itself, with the app's own counting code (lib/), whenever nothing else is
+// counting; while the app (or another panel) counts, it shows those numbers from Documents\work-timer\live.json and
+// sends your clicks through commands.txt. Either can be opened or closed first: lib/lease.js hands counting over.
 const fs = require('fs'), path = require('path'), os = require('os'), cp = require('child_process');
 const DATA = (() => {   // WORK_TIMER_DIR, else the folder picked in the app (location.json), else Documents\work-timer
   if (process.env.WORK_TIMER_DIR) return process.env.WORK_TIMER_DIR;
@@ -105,6 +106,7 @@ function shown(key, now, seg) {  // last saved value + time since, if that's wha
   return base + (snap.state === key && age < 5 ? Math.max(0, age) : 0);
 }
 function read() {
+  if (tracker) return;   // counting here: the numbers come straight from the tracker
   try {
     const s = JSON.parse(fs.readFileSync(LIVE, 'utf8'));
     if (flipAt && s.updated * 1000 < flipAt && Date.now() - flipAt < 2500) return;   // the app hasn't seen your click yet
@@ -113,9 +115,10 @@ function read() {
 }
 // A click on the clock shows at once: the app picks the command up within a second, so flip the shown state now.
 let flipAt = 0;
+const OPENED = Date.now();
 function flipLocal() {
   const now = Date.now() / 1000;
-  if (!snap || now - snap.updated > 10) return;
+  if (tracker || !snap || now - snap.updated > 10) return;   // counting here: the click already changed it
   const st = snap.state;
   if (st) { snap.totals[st] = shown(st, now); if (snap.segment) snap.segment[st] = shown(st, now, snap.segment); }
   snap.updated = now; flipAt = Date.now();
@@ -123,7 +126,70 @@ function flipLocal() {
   else if (st === 'active') Object.assign(snap, { state: null, reason: 'held', hold: 'pause' });
   else Object.assign(snap, { state: 'active', reason: null, hold: 'run' });
 }
-function send(cmd) { fs.mkdirSync(DATA, { recursive: true }); fs.appendFileSync(CMDS, JSON.stringify(cmd) + '\n'); setTimeout(read, 1200); }
+function send(cmd) {
+  if (tracker) { const now = Date.now() / 1000; tracker.command(cmd, now); tracker.writeLive(now); snap = tracker.snapshot(now); return; }
+  fs.mkdirSync(DATA, { recursive: true }); fs.appendFileSync(CMDS, JSON.stringify(cmd) + '\n'); setTimeout(read, 1200);
+}
+
+// ---- counting here when nothing else is (the app's own code, copied into lib/ by tools/sync-panel-lib.js)
+const HERE = (() => {
+  let h = decodeURIComponent(location.pathname.replace(/^\/+/, '')).replace(/\/index\.html$/, '');
+  try { h = fs.realpathSync(h); } catch (e) { /* as is */ }
+  return h;
+})();
+let core = null, LiveSettings = null, lease = null, tracker = null;
+try {
+  core = require(path.join(HERE, 'lib', 'core.js'));
+  LiveSettings = require(path.join(HERE, 'lib', 'settings.js')).Live;
+  lease = new (require(path.join(HERE, 'lib', 'lease.js')).Lease)(DATA, 'panel');
+} catch (e) { console.error('Work Timer: counting code missing', e); }
+
+// What's on screen comes from a small hidden PowerShell helper (lib/sampler.ps1): one JSON line a second.
+let sampler = null, sample = null, samplerStarts = 0;
+function startSampler() {
+  if (sampler || samplerStarts >= 5) return;   // a helper that keeps dying isn't restarted forever
+  samplerStarts++;
+  try {
+    const script = fs.readFileSync(path.join(HERE, 'lib', 'sampler.ps1'), 'utf8');
+    const enc = Buffer.from(`& { ${script} } -Parent ${process.pid}`, 'utf16le').toString('base64');
+    sampler = cp.spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', enc], { windowsHide: true });
+    let buf = '';
+    sampler.stdout.on('data', (d) => {
+      buf += d;
+      for (let i; (i = buf.indexOf('\n')) >= 0;) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (line) try { sample = Object.assign(JSON.parse(line), { at: Date.now() }); } catch (e) { /* a broken line */ }
+      }
+    });
+    sampler.on('exit', () => { sampler = null; });
+    sampler.on('error', () => { sampler = null; });
+  } catch (e) { sampler = null; }
+}
+
+/** Once a second: count if nothing else is (or keep counting), else just watch. */
+function count() {
+  if (!core || !lease) return;
+  startSampler();
+  const now = Date.now() / 1000, s = sample && Date.now() - sample.at < 3000 ? sample : null;
+  if (!s) { if (tracker) stopCounting(); return; }   // can't see the screen right now: let something else count
+  try {
+    if (!lease.hold(now)) { tracker = null; return; }   // the app or another panel counts
+    if (!tracker) { tracker = new core.Tracker(DATA, new LiveSettings(DATA), now); tracker.owner = lease.id; }
+    tracker.poll(now, {
+      exe: s.exe, title: s.title, idle: s.idle,
+      own: core.isOwn(s.exe, s.title, s.pid, -1),   // clicking the app's timer window isn't leaving Premiere
+      windows: (map) => (s.windows || []).filter(([e]) => map[e]).map(([e, t]) => [map[e], t]),
+    });
+    snap = tracker.snapshot(now); applyLook();
+  } catch (e) { console.error('Work Timer', e); }
+}
+/** Saves everything, says counting is free, and hands the lease back, so the app can take over at once. */
+function stopCounting() {
+  const t = tracker; tracker = null;
+  if (t) { const now = Date.now() / 1000; try { t.flush(); t.saveDay(now); t.owner = null; t.writeLive(now); } catch (e) { console.error(e); } }
+  if (lease) lease.release();
+}
+window.addEventListener('beforeunload', () => { stopCounting(); if (sampler) sampler.kill(); });
 const hms = (sec) => { const s = Math.floor(Math.max(0, sec)); return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60]; };
 
 // A time as parts you can double-click: LiveSplit format normally (3.45, 2:05.50, 1:02:03.07), H:MM:SS while typing.
@@ -225,12 +291,12 @@ function commitName(cancel) {
 function paint() {
   const now = Date.now() / 1000;
   const live = snap && now - snap.updated < 10;
-  $('warn').hidden = !!live;
+  $('warn').hidden = !!live || Date.now() - OPENED < 8000;   // the helper takes a few seconds to start
   const state = live ? snap.state : null;
   const colour = state ? COL[state] : (live && snap.reason === 'left' ? 'var(--red)' : 'var(--grey)');
   if (!naming || naming.target !== 'title') $('t1').textContent = (snap && snap.title) || 'Work Timer';
   const client = snap ? (state ? snap.client : snap.last_client) : '';
-  $('t2').textContent = !live ? 'Timer not running' : !state ? ({ held: 'Paused by you · click to start', left: 'Paused · no input', away_off: 'Paused · program in background' }[snap.reason] || 'Paused · no program open')
+  $('t2').textContent = !live ? (Date.now() - OPENED < 8000 ? 'Starting…' : 'Not counting') : !state ? ({ held: 'Paused by you · click to start', left: 'Paused · no input', away_off: 'Paused · program in background' }[snap.reason] || 'Paused · no program open')
     : [client && client !== '(no project open)' && client !== snap.title ? client : '', snap.hold === 'run' ? 'started by you' : snap.app].filter(Boolean).join(' · ');
   const tk = `total:${view}`;
   setHtml($('clock'), timeHtml(tk, snap ? shown(view, now) : 0, true));
@@ -318,8 +384,9 @@ $('startBtn').addEventListener('click', () => {   // the app, where its installe
   setTimeout(read, 3000);
 });
 
-read(); chips();
+read(); chips(); count();
 setInterval(read, 500);
+setInterval(count, 1000);
 setInterval(chips, 10000);
 requestAnimationFrame(loop);
 </script>

@@ -239,8 +239,14 @@ switch between active, idle and away, split, use quick names, and edit times and
 
 Click the panel's clock to start or pause the timer, the same as in the app.
 
-**The app does the counting.** The panel shows the app's numbers and sends it your splits, so keep the app running.
-If the app isn't running, the panel says so and has a **Start timer** button.
+**The panel works on its own.** You don't need the app open: when it isn't, the panel counts by itself, the same way
+the app does, and saves to the same splits files. When both are open, only one of them counts and the other shows the
+same numbers, so nothing is ever counted twice. Open or close them in any order: if the one that is counting closes,
+the other carries on within a second, keeping your running segment and your start or pause. The same goes if you
+have the panel open in both Premiere and After Effects.
+
+The panel needs a few seconds after it opens before it starts counting (it shows **Starting…**).
+If the app crashes instead of closing, the panel waits about five seconds before it takes over.
 
 <br clear="right">
 
@@ -315,6 +321,6 @@ close the app.
 | The project shows as *(unknown client)* | The project file isn't inside a client folder. |
 | The timer covers something | Drag it away, or turn off *Always on top*. *Lock position* stops accidental drags. |
 | It doesn't show over a game | Games in exclusive fullscreen draw over every window. Use borderless or windowed mode. |
-| The panel isn't under Window › Extensions | Install it from Settings › General and restart Premiere completely. Panels need Premiere Pro 2020 or newer. |
-| The panel says the timer isn't running | Start the Work Timer app, or click **Start timer** in the panel. |
+| The panel isn't under Window › Extensions | Install it from Settings › General and restart Premiere completely. Panels need Premiere Pro or After Effects 2022 or newer. |
+| The panel says **Not counting** | Its helper couldn't start (Windows PowerShell may be blocked on this computer). Open the Work Timer app, or click **Open the Work Timer app** in the panel. |
 | *Another timer window is tracking* | A second copy of the app is open. Close one. |

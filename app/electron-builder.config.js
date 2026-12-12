@@ -51,7 +51,7 @@ module.exports = {
   copyright: 'Copyright © 2026 FSG-2049',
   directories: { output: 'dist', buildResources: 'build' },
   files: ['src/**', 'renderer/**', 'build/icon.png', 'package.json'],
-  extraResources: [{ from: '../premiere-panel', to: 'premiere-panel', filter: ['**/*', '!*.ps1', '!*.cmd'] }],   // Settings > General installs it
+  extraResources: [{ from: '../premiere-panel', to: 'premiere-panel', filter: ['**/*'] }],   // Settings > General installs it
   win,
   nsis: {
     oneClick: true,

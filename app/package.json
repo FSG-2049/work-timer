@@ -1,7 +1,7 @@
 {
   "name": "work-timer",
   "productName": "Work Timer",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "A speedrun-style work timer for video editors: active, idle and away time per project, with splits, budgets and pay.",
   "main": "src/main.js",
   "author": "FSG-2049",
@@ -10,9 +10,10 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test test/",
-    "dist": "electron-builder --config electron-builder.config.js --win nsis --x64 --publish never && npm run panel",
-    "release": "electron-builder --config electron-builder.config.js --win nsis --x64 --publish always",
-    "panel": "powershell -NoProfile -ExecutionPolicy Bypass -File ../tools/pack-panel.ps1"
+    "dist": "npm run panel-lib && electron-builder --config electron-builder.config.js --win nsis --x64 --publish never && npm run panel",
+    "release": "npm run panel-lib && electron-builder --config electron-builder.config.js --win nsis --x64 --publish always",
+    "panel": "powershell -NoProfile -ExecutionPolicy Bypass -File ../tools/pack-panel.ps1",
+    "panel-lib": "node ../tools/sync-panel-lib.js"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",

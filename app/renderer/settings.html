@@ -448,7 +448,7 @@ function dataSection(s) {
     <div id="impAt">${impBox}</div>
     ${row('Daily backup', b.count ? `Last ${esc(b.last)} · ${b.count} of 14 kept` : 'Keeps the last 14', sw('backups', s.backups))}
     <div class="btns right sub"><button class="b sm" data-act="bk-now">Back up now</button><button class="b sm" data-act="bk-open">Open backups</button></div>
-    <div class="row"><div class="lbl">Folder<small><span class="path">${esc(st.data)}</span>${st.remote ? '<br>Another timer window is tracking.' : ''}</small></div>
+    <div class="row"><div class="lbl">Folder<small><span class="path">${esc(st.data)}</span>${st.remote ? '<br>The Premiere panel is counting. This window shows its numbers.' : ''}</small></div>
       ${st.folderLocked ? '' : `<div class="btns">${st.isDefault ? '' : '<button class="b sm ghost" data-act="mv-default">Use Documents</button>'}<button class="b sm" data-act="mv">Change…</button></div>`}</div>
     <div id="mvAt">${mvBox}</div>
     <div class="note sub">A synced folder (OneDrive, Dropbox) is safe from one PC at a time.</div>

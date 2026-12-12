@@ -175,6 +175,7 @@ class Tracker {
     this.reason = 'none';   // why nothing counts: 'none' (no app open), 'left' (away from the PC), 'away_off'
     this.last = null;
     this.hold = null;       // you clicked the clock: 'pause' = nothing counts, 'run' = counts as active; null = automatic
+    this.owner = null;      // the lease id of whoever runs this tracker (see lease.js), written into live.json
     this.auto = null;       // what the screen says, before your click
     this.seg = null;
     this.savedAt = 0;
@@ -184,6 +185,8 @@ class Tracker {
     try {   // carry on a segment that was running when the timer was closed or crashed
       const live = JSON.parse(fs.readFileSync(this.livef, 'utf8'));
       this.title = live.title_custom ? live.title : null;
+      // a handover between the app and a panel (or a quick restart) keeps your start/pause; a long gap clears it
+      if (['pause', 'run'].includes(live.hold) && now - live.updated < 60) this.hold = live.hold;
       const s = live.segment;
       if (s && s.name) this.seg = { name: s.name, start: s.start || now, client: s.client || '', project: s.project || '', ...Object.fromEntries(STATES.map((k) => [k, +s[k] || 0])) };
     } catch { /* first run */ }
@@ -422,7 +425,7 @@ class Tracker {
     const [, lclient, lproject] = this.lastProj;
     const auto = project || lproject || (client === '' || client === NO_PROJECT ? '' : client) || lclient;
     return {
-      updated: now, day: this.day, state: st, reason: st ? null : this.reason, hold: this.hold, app, client, project, totals: { ...this.tot },
+      updated: now, day: this.day, state: st, reason: st ? null : this.reason, hold: this.hold, owner: this.owner, app, client, project, totals: { ...this.tot },
       title: this.title || auto, title_custom: !!this.title, last_client: lclient,
       segment: this.seg ? { ...this.seg } : null,
       segments: this.segs.map((r, i) => ({ i, name: r.name, active: +r.active, idle: +r.idle, away: +r.away })).slice(-30),

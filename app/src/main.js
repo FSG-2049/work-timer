@@ -8,6 +8,7 @@ const path = require('path');
 const core = require('./core');
 const settingsMod = require('./settings');
 const dataMod = require('./data');
+const { Lease } = require('./lease');
 
 // Where your data lives: WORK_TIMER_DIR (tests), else the folder you picked in Settings, else Documents\work-timer.
 // WORK_TIMER_HOME stands in for your user folder in tests, so a test never touches the real pointer file.
@@ -23,6 +24,7 @@ if (!app.requestSingleInstanceLock()) app.exit(0);   // opened twice: the first 
 Menu.setApplicationMenu(null);
 
 let win = null, settingsWin = null, tracker = null, remote = null, settings = null, win32 = null;
+let lease = null;   // counting is shared with the Premiere / After Effects panel: whoever holds the lease counts
 let lastSnap = null, contentH = 360;
 let updateReady = null;   // the version electron-updater has downloaded, waiting for a restart
 
@@ -40,6 +42,11 @@ function sample() {
 function tick() {
   const now = Date.now() / 1000;
   if (!tracker && !remote) return;   // saved and switching folders: the restart is on its way
+  try {
+    if (lease.hold(now)) {   // ours (kept, or free and just taken): count, starting from what's on disk now
+      if (!tracker) { tracker = new core.Tracker(DATA, settings, now); tracker.owner = lease.id; }
+    } else if (tracker) tracker = null;   // lost it (this app was stuck): someone else counts now, so don't save over them
+  } catch (e) { console.error(e); }
   try {
     if (settings.check()) applySettings();   // changed somewhere else (by hand, or by the panel)
     if (tracker) { tracker.poll(now, sample()); lastSnap = tracker.snapshot(now); }
@@ -162,7 +169,7 @@ ipcMain.handle('panel:install', () => {
     if (!panelVersion(src)) throw new Error('The panel files are missing. Reinstall Work Timer.');
     if (panelState().linked) throw new Error('That folder is a link to your own copy. Left as is.');
     fs.rmSync(dest, { recursive: true, force: true });
-    fs.cpSync(src, dest, { recursive: true, filter: (f) => !/\.(ps1|cmd)$/i.test(f) });
+    fs.cpSync(src, dest, { recursive: true });
     // Adobe only loads panels from its own store unless this is on (one switch per CEP version)
     if (!process.env.WT_CEP_DIR) {
       for (let v = 9; v <= 16; v++) {
@@ -317,7 +324,7 @@ ipcMain.handle('data:import-pick', async (e) => {
 });
 ipcMain.handle('data:import-apply', () => {
   if (!pendingImport) return null;
-  if (!tracker) return { error: 'Another timer window is tracking. Close it to import here.' };
+  if (!tracker) return { error: 'The Premiere panel is counting right now. Close it to import here.' };
   const plan = pendingImport; pendingImport = null;
   const n = dataMod.applyImport(tracker.store, plan);   // through the timer's own copy, so nothing it holds is lost
   tracker.loadToday();
@@ -331,7 +338,7 @@ ipcMain.handle('data:backup-now', () => {
   return { path: f, ...dataMod.backupInfo(DATA) };
 });
 ipcMain.on('data:open-backups', () => { const d = path.join(DATA, 'backups'); shell.openPath(fs.existsSync(d) ? d : DATA); });
-const NOT_COUNTING = 'The other timer window is counting right now. Close it, then change the folder here.';
+const NOT_COUNTING = 'The Premiere panel is counting right now. Close it, then change the folder here.';
 ipcMain.handle('data:pick-folder', async (e) => {
   if (process.env.WORK_TIMER_DIR) return null;
   if (!tracker) return { error: NOT_COUNTING };
@@ -356,8 +363,8 @@ ipcMain.handle('data:use-folder', (_e, dir) => {
     dataMod.setLocation(HOME, dir);
     setTimeout(() => { app.relaunch(); app.exit(0); }, 300);
     return { merged, copied };
-  } catch (err) {   // couldn't use it: carry on counting where we were
-    tracker = new core.Tracker(DATA, settings);
+  } catch (err) {   // couldn't use it: carry on counting where we were (tick() takes the lease again)
+    remote = new core.Remote(DATA);
     return { error: `Can't use that folder: ${err.message}` };
   }
 });
@@ -369,8 +376,8 @@ app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(
 app.whenReady().then(() => {
   win32 = require('./win32');
   settings = new settingsMod.Live(DATA);
-  if (win32.takeLock(core.lockName(DATA, CUSTOM_DIR))) tracker = new core.Tracker(DATA, settings);
-  else remote = new core.Remote(DATA);   // another copy is already counting: show its numbers, send it commands
+  lease = new Lease(DATA, 'app');
+  remote = new core.Remote(DATA);   // while the panel counts: show its numbers, send it commands (tick() takes over when it can)
   createTimer();
   tick();
   setInterval(tick, 1000);
@@ -380,11 +387,14 @@ app.whenReady().then(() => {
   }, 5000);
 });
 
+/** Saves everything, says in live.json that counting is free, and hands the lease back (the panel takes over). */
 function finish() {
-  if (!tracker) return;
   const now = Date.now() / 1000;
-  try { tracker.flush(); tracker.saveDay(now); tracker.writeLive(now); } catch (e) { console.error(e); }
-  tracker = null;
+  if (tracker) {
+    try { tracker.flush(); tracker.saveDay(now); tracker.owner = null; tracker.writeLive(now); } catch (e) { console.error(e); }
+  }
+  tracker = null; remote = null;
+  if (lease) lease.release();
 }
 app.on('before-quit', () => { savePos(); finish(); });
 app.on('window-all-closed', () => app.quit());

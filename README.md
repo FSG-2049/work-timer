@@ -20,7 +20,7 @@ It counts the time you actually spend editing, per client and project, and shows
   Each split shows how far ahead or behind you are against your average or your best on other projects.
 - **Budget and pay.** Give a project a time budget and what it pays. The timer shows how much of the budget you've
   used and the hourly rate you're actually making.
-- **A panel inside Premiere.** The same timer, docked in Premiere Pro or After Effects.
+- **A panel inside Premiere.** The same timer, docked in Premiere Pro or After Effects. It counts on its own, with or without the app open, and stays in sync with it.
 - **Your data stays yours.** Everything is saved as readable files in `Documents\work-timer`. Nothing is uploaded
   and you don't need an account. You can export to Excel (CSV), JSON or LiveSplit `.lss`.
 
@@ -58,6 +58,6 @@ npm run dist       # app\dist\Work-Timer-Setup-<version>.exe and the panel zip
 ## Requirements
 
 - Windows 10 or 11 (64-bit)
-- For the panel: Premiere Pro 2020 (14.0) or newer, or After Effects 2019 (16.0) or newer
+- For the panel: Premiere Pro 2022 (22.0) or newer, or After Effects 2022 (22.0) or newer
 
 © 2026 FSG-2049. All rights reserved.

@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.fsg.worktimer" ExtensionBundleVersion="1.1.1"
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.fsg.worktimer" ExtensionBundleVersion="1.2.0"
   ExtensionBundleName="Work Timer" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <ExtensionList>
-    <Extension Id="com.fsg.worktimer.main" Version="1.1.1" />
+    <Extension Id="com.fsg.worktimer.main" Version="1.2.0" />
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList>
-      <Host Name="PPRO" Version="[14.0,99.9]" />
-      <Host Name="AEFT" Version="[16.0,99.9]" />
+      <Host Name="PPRO" Version="[22.0,99.9]" />
+      <Host Name="AEFT" Version="[22.0,99.9]" />
     </HostList>
     <LocaleList><Locale Code="All" /></LocaleList>
     <RequiredRuntimeList>
-      <RequiredRuntime Name="CSXS" Version="9.0" />
+      <RequiredRuntime Name="CSXS" Version="11.0" />
     </RequiredRuntimeList>
   </ExecutionEnvironment>
   <DispatchInfoList>
