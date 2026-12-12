@@ -377,6 +377,7 @@ app.whenReady().then(() => {
   win32 = require('./win32');
   settings = new settingsMod.Live(DATA);
   lease = new Lease(DATA, 'app');
+  win32.takeLock(core.lockName(DATA, CUSTOM_DIR));   // held for life: a Work Timer older than 1.2 sees it and only watches
   remote = new core.Remote(DATA);   // while the panel counts: show its numbers, send it commands (tick() takes over when it can)
   createTimer();
   tick();

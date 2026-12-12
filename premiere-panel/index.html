@@ -137,10 +137,11 @@ const HERE = (() => {
   try { h = fs.realpathSync(h); } catch (e) { /* as is */ }
   return h;
 })();
-let core = null, LiveSettings = null, lease = null, tracker = null;
+let core = null, liveSettings = null, dataMod = null, lease = null, tracker = null, lastCount = 0, backupCheck = Date.now() / 1000 - 3600 + 60;
 try {
   core = require(path.join(HERE, 'lib', 'core.js'));
-  LiveSettings = require(path.join(HERE, 'lib', 'settings.js')).Live;
+  liveSettings = new (require(path.join(HERE, 'lib', 'settings.js')).Live)(DATA);
+  dataMod = require(path.join(HERE, 'lib', 'data.js'));
   lease = new (require(path.join(HERE, 'lib', 'lease.js')).Lease)(DATA, 'panel');
 } catch (e) { console.error('Work Timer: counting code missing', e); }
 
@@ -150,15 +151,17 @@ function startSampler() {
   if (sampler || samplerStarts >= 5) return;   // a helper that keeps dying isn't restarted forever
   samplerStarts++;
   try {
-    const script = fs.readFileSync(path.join(HERE, 'lib', 'sampler.ps1'), 'utf8');
-    const enc = Buffer.from(`& { ${script} } -Parent ${process.pid}`, 'utf16le').toString('base64');
-    sampler = cp.spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', enc], { windowsHide: true });
+    // the helper's script goes in on stdin as plain text (readable, no encoded command line)
+    const script = fs.readFileSync(path.join(HERE, 'lib', 'sampler.ps1'), 'utf8').replace(/^param\(.*\)\s*$/m, `$Parent = ${process.pid}`);
+    sampler = cp.spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', '-'], { windowsHide: true });
+    sampler.stdin.on('error', () => {});
+    sampler.stdin.end(`${script.replace(/\r?\n/g, '\r\n')}\r\n\r\n`);
     let buf = '';
     sampler.stdout.on('data', (d) => {
       buf += d;
       for (let i; (i = buf.indexOf('\n')) >= 0;) {
         const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-        if (line) try { sample = Object.assign(JSON.parse(line), { at: Date.now() }); } catch (e) { /* a broken line */ }
+        if (line) try { sample = Object.assign(JSON.parse(line), { at: Date.now() }); count(); } catch (e) { /* a broken line */ }
       }
     });
     sampler.on('exit', () => { sampler = null; });
@@ -166,21 +169,25 @@ function startSampler() {
   } catch (e) { sampler = null; }
 }
 
-/** Once a second: count if nothing else is (or keep counting), else just watch. */
+/** Once a second (each time the helper reports; a timer backs it up): count if nothing else is, else just watch. */
 function count() {
   if (!core || !lease) return;
   startSampler();
   const now = Date.now() / 1000, s = sample && Date.now() - sample.at < 3000 ? sample : null;
+  if (now - lastCount < 0.5) return;   // the helper and the backup timer both landed
+  lastCount = now;
   if (!s) { if (tracker) stopCounting(); return; }   // can't see the screen right now: let something else count
   try {
     if (!lease.hold(now)) { tracker = null; return; }   // the app or another panel counts
-    if (!tracker) { tracker = new core.Tracker(DATA, new LiveSettings(DATA), now); tracker.owner = lease.id; }
+    liveSettings.check();   // changed in the app's Settings (or by hand): used from the next second
+    if (!tracker) { tracker = new core.Tracker(DATA, liveSettings, now); tracker.owner = lease.id; }
     tracker.poll(now, {
       exe: s.exe, title: s.title, idle: s.idle,
       own: core.isOwn(s.exe, s.title, s.pid, -1),   // clicking the app's timer window isn't leaving Premiere
       windows: (map) => (s.windows || []).filter(([e]) => map[e]).map(([e, t]) => [map[e], t]),
     });
     snap = tracker.snapshot(now); applyLook();
+    if (liveSettings.s.backups && now - backupCheck > 3600) { backupCheck = now; dataMod.dailyBackup(DATA, now); }   // as the app does
   } catch (e) { console.error('Work Timer', e); }
 }
 /** Saves everything, says counting is free, and hands the lease back, so the app can take over at once. */
