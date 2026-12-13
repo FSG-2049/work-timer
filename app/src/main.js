@@ -140,6 +140,9 @@ function makeSettings() {
     alwaysOnTop: settings.s.on_top, title: 'Settings', icon: path.join(__dirname, '..', 'build', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js') },
   });
+  const sw = settingsWin;
+  sw.ready = false; sw.showWhenReady = null;
+  sw.once('ready-to-show', () => { sw.ready = true; if (sw.showWhenReady) sw.showWhenReady(); });   // a click that came while it loaded
   settingsWin.loadFile(path.join(__dirname, '..', 'renderer', 'settings.html'));
   settingsWin.on('closed', () => {
     settingsWin = null;
@@ -155,7 +158,7 @@ function openSettings() {
   sw.setBounds({ x: at.x, y: at.y, width: SET_W, height: SET_H });
   sw.setAlwaysOnTop(settings.s.on_top);
   const show = () => { if (!sw.isDestroyed()) { sw.webContents.send('settings', settingsState()); tellUpdate(); sw.show(); sw.focus(); } };
-  if (sw.webContents.isLoading()) sw.once('ready-to-show', show); else show();
+  if (sw.ready) show(); else sw.showWhenReady = show;
 }
 
 function settingsState() {
