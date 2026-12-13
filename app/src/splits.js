@@ -16,6 +16,8 @@ const r1 = (x) => Math.round(x * 10) / 10;
 const p2 = (n) => String(n).padStart(2, '0');
 const stamp = (d = new Date()) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
 const zeros = () => ({ active: 0, idle: 0, away: 0 });
+// start times are ISO strings: plain comparison sorts them the same as localeCompare, many times faster
+const byStart = (a, b) => { const x = String(a.start), y = String(b.start); return x < y ? -1 : x > y ? 1 : 0; };
 
 /** A file name Windows accepts, from the project and client. */
 function fileName(client, project) {
@@ -163,7 +165,7 @@ class Store {
     const out = [];
     for (const { doc } of this.files.values()) for (const d of doc.days) if (filter(d.date))
       for (const s of d.segments) out.push({ date: d.date, ...s, client: doc.client === NO_PROJECT ? '' : doc.client, project: doc.project });
-    return out.sort((a, b) => String(a.start).localeCompare(String(b.start)));
+    return out.sort(byStart);
   }
   /** Every day's time as flat rows (date, app, client, project, state, seconds), the shape the reports use. */
   time(filter = () => true) {
@@ -179,12 +181,15 @@ class Store {
     return tot;
   }
   /** Split names, most recently used first. */
-  recentNames(n = 12) {   // asked every second: worked out again only when something changed
-    if (this._names && this._names.v === this.version && this._names.n === n) return this._names.list;
-    const seen = [];
-    for (const s of this.segments().reverse()) if (s.name && !seen.includes(s.name)) seen.push(s.name);
-    this._names = { v: this.version, n, list: seen.slice(0, n) };
-    return this._names.list;
+  recentNames(n = 12) {   // asked every second: worked out again only when segments change (not on every counted second)
+    const v = this.segVersion || 0;
+    if (this._names && this._names.v === v && this._names.n === n) return this._names.list;
+    // where each name was used last in the sorted list, then newest first
+    const last = new Map(), all = this.segments();
+    all.forEach((s, i) => { if (s.name) last.set(s.name, i); });
+    const list = [...last].sort((a, b) => b[1] - a[1]).slice(0, n).map((x) => x[0]);
+    this._names = { v, n, list };
+    return list;
   }
   docs() { return [...this.files.values()].map((e) => e.doc); }
   hasData() { return this.files.size > 0; }

@@ -70,11 +70,14 @@ const DATA = (() => {   // WORK_TIMER_DIR, else the folder picked in the app (lo
 const LIVE = path.join(DATA, 'live.json'), CMDS = path.join(DATA, 'commands.txt');
 const STATES = ['active', 'idle', 'away'];
 const COL = { active: 'var(--green)', idle: 'var(--yellow)', away: 'var(--red)' };
-let look = { hundredths: true, always_hours: false, bars: true, presets: null };
+let look = { hundredths: true, always_hours: false, bars: true, presets: null }, lookKey = '';
 function applyLook() {      // the colours and options picked in the timer's Settings
   const d = snap && snap.display;
   if (!d) return;
   look = d;
+  const key = JSON.stringify(d.colors);
+  if (key === lookKey) return;   // read twice a second: only restyle the page when the colours really changed
+  lookKey = key;
   const r = document.documentElement.style;
   r.setProperty('--green', d.colors.active); r.setProperty('--yellow', d.colors.idle);
   r.setProperty('--red', d.colors.away); r.setProperty('--bg', d.colors.bg);
@@ -95,6 +98,22 @@ const setHtml = (el, html) => {
   if (el._shape === shape) { tpl.innerHTML = html; patchText(el, tpl.content); } else el.innerHTML = html;
   el._html = html; el._shape = shape;
 };
+// Plain text and colours: only written when they change (a write, even of the same value, costs a style/layout pass)
+const setText = (el, v) => { if (el.textContent !== v) el.textContent = v; };
+const setColor = (el, v) => { if (el._c !== v) { el._c = v; el.style.color = v; } };
+// The big clock: while only the hundredths move, just that one text node changes (no HTML is parsed)
+function setClock(html) {
+  const el = $('clock');
+  if (el._html === html) return;
+  const i = html.lastIndexOf('<small>');
+  if (i > 0 && el._main === html.slice(0, i) && el.lastChild && el.lastChild.nodeName === 'SMALL' && el.lastChild.firstChild) {
+    el.lastChild.firstChild.nodeValue = html.slice(i + 7, -8);
+    el._html = html;
+    return;
+  }
+  setHtml(el, html);
+  el._main = i > 0 ? html.slice(0, i) : null;
+}
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const p2 = (n) => String(n).padStart(2, '0');
 let snap = null, view = localStorage.getItem('wtView') || 'active';
@@ -127,7 +146,7 @@ function flipLocal() {
   else Object.assign(snap, { state: 'active', reason: null, hold: 'run' });
 }
 function send(cmd) {
-  if (tracker) { const now = Date.now() / 1000; tracker.command(cmd, now); tracker.writeLive(now); snap = tracker.snapshot(now); return; }
+  if (tracker) { const now = Date.now() / 1000; tracker.command(cmd, now); snap = tracker.writeLive(now); return; }
   fs.mkdirSync(DATA, { recursive: true }); fs.appendFileSync(CMDS, JSON.stringify(cmd) + '\n'); setTimeout(read, 1200);
 }
 
@@ -181,12 +200,12 @@ function count() {
     if (!lease.hold(now)) { tracker = null; return; }   // the app or another panel counts
     liveSettings.check();   // changed in the app's Settings (or by hand): used from the next second
     if (!tracker) { tracker = new core.Tracker(DATA, liveSettings, now); tracker.owner = lease.id; }
-    tracker.poll(now, {
+    snap = tracker.poll(now, {
       exe: s.exe, title: s.title, idle: s.idle,
       own: core.isOwn(s.exe, s.title, s.pid, -1),   // clicking the app's timer window isn't leaving Premiere
       windows: (map) => (s.windows || []).filter(([e]) => map[e]).map(([e, t]) => [map[e], t]),
     });
-    snap = tracker.snapshot(now); applyLook();
+    applyLook();
     if (liveSettings.s.backups && now - backupCheck > 3600) { backupCheck = now; dataMod.dailyBackup(DATA, now); }   // as the app does
   } catch (e) { console.error('Work Timer', e); }
 }
@@ -298,19 +317,20 @@ function commitName(cancel) {
 function paint() {
   const now = Date.now() / 1000;
   const live = snap && now - snap.updated < 10;
-  $('warn').hidden = !!live || Date.now() - OPENED < 8000;   // the helper takes a few seconds to start
+  const hide = !!live || Date.now() - OPENED < 8000;
+  if ($('warn').hidden !== hide) $('warn').hidden = hide;   // the helper takes a few seconds to start
   const state = live ? snap.state : null;
   const colour = state ? COL[state] : (live && snap.reason === 'left' ? 'var(--red)' : 'var(--grey)');
-  if (!naming || naming.target !== 'title') $('t1').textContent = (snap && snap.title) || 'Work Timer';
+  if (!naming || naming.target !== 'title') setText($('t1'), (snap && snap.title) || 'Work Timer');
   const client = snap ? (state ? snap.client : snap.last_client) : '';
-  $('t2').textContent = !live ? (Date.now() - OPENED < 8000 ? 'Starting…' : 'Not counting') : !state ? ({ held: 'Paused by you · click to start', left: 'Paused · no input', away_off: 'Paused · program in background' }[snap.reason] || 'Paused · no program open')
-    : [client && client !== '(no project open)' && client !== snap.title ? client : '', snap.hold === 'run' ? 'started by you' : snap.app].filter(Boolean).join(' · ');
+  setText($('t2'), !live ? (Date.now() - OPENED < 8000 ? 'Starting…' : 'Not counting') : !state ? ({ held: 'Paused by you · click to start', left: 'Paused · no input', away_off: 'Paused · program in background' }[snap.reason] || 'Paused · no program open')
+    : [client && client !== '(no project open)' && client !== snap.title ? client : '', snap.hold === 'run' ? 'started by you' : snap.app].filter(Boolean).join(' · '));
   const tk = `total:${view}`;
-  setHtml($('clock'), timeHtml(tk, snap ? shown(view, now) : 0, true));
-  $('clock').style.color = edit && edit.key === tk ? '#fff' : colour;
-  $('view').textContent = view.toUpperCase(); $('view').style.color = COL[view];
-  $('now').textContent = edit ? '0–9 · ← → · Enter' : ({ active: 'active', idle: 'idle', away: 'away' }[state] || 'paused');
-  $('now').style.color = edit ? 'var(--grey)' : colour;
+  setClock(timeHtml(tk, snap ? shown(view, now) : 0, true));
+  setColor($('clock'), edit && edit.key === tk ? '#fff' : colour);
+  setText($('view'), view.toUpperCase()); setColor($('view'), COL[view]);
+  setText($('now'), edit ? '0–9 · ← → · Enter' : ({ active: 'active', idle: 'idle', away: 'away' }[state] || 'paused'));
+  setColor($('now'), edit ? 'var(--grey)' : colour);
   setHtml($('modes'), STATES.map((k) => `<div data-k="${k}" class="${k === view ? 'on' : ''}" style="${k === view ? `border-bottom-color:${COL[k]}` : ''}">
     <span style="color:${COL[k]}">${k[0].toUpperCase()}</span><span>${snap ? rowTime(shown(k, now)) : '0:00'}</span></div>`).join(''));
   if (naming && naming.target !== 'title') return;   // don't redraw the row you're typing a name into
@@ -326,11 +346,26 @@ function paint() {
       + (look.bars ? `<span class="pbar"><i style="width:${total >= 1 && vals[view] > 0 ? Math.max(5, 100 * vals[view] / total) : 0}%"></i></span>` : '')
       + `<span class="pc">${total >= 1 ? Math.round(100 * vals[view] / total) + '%' : ''}</span><span class="t" style="color:${tc}">${timeHtml(key, vals[view], false)}</span></div>`;
   }).join('') : '<div class="empty">No segments yet today. Type what you\'re doing, then Start.</div>');
-  $('split').textContent = seg || $('name').value.trim() ? 'Split' : 'Start';
-  $('split').className = seg ? 'run' : '';
+  setText($('split'), seg || $('name').value.trim() ? 'Split' : 'Start');
+  if ($('split').className !== (seg ? 'run' : '')) $('split').className = seg ? 'run' : '';
 }
 function rowTime(sec) { const [h, m, s] = hms(sec); return h ? `${h}:${p2(m)}:${p2(s)}` : `${m}:${p2(s)}`; }
-function loop() { paint(); requestAnimationFrame(loop); }
+// Drawing: everything 10 times a second (and at once after a click or a key); in between only the hundredths on the
+// big clock, and only while it runs. The panel lives inside Premiere, so it takes as little of its time as it can.
+let dirty = true, lastSlot = -1;
+const redraw = () => { dirty = true; };
+for (const t of ['keydown', 'mousedown', 'mouseup', 'click', 'dblclick', 'input', 'focusin', 'focusout']) document.addEventListener(t, redraw, true);
+function fastClock(now) {
+  if (!snap || edit || !look.hundredths) return;
+  if (snap.state !== view || now - snap.updated >= 5) return;   // that clock isn't moving
+  setClock(timeHtml(`total:${view}`, shown(view, now), true));
+}
+function loop() {
+  const now = Date.now() / 1000, slot = Math.floor(now * 10);
+  if (dirty || slot !== lastSlot) { dirty = false; lastSlot = slot; paint(); }
+  else fastClock(now);
+  requestAnimationFrame(loop);
+}
 
 function chips() {
   const names = [...new Set(((snap && snap.names) || []).concat(look.presets || PRESETS))].slice(0, 12);

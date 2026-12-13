@@ -188,6 +188,22 @@ const setHtml = (el, html) => {
   if (el._shape === shape) { tpl.innerHTML = html; patchText(el, tpl.content); } else el.innerHTML = html;
   el._html = html; el._shape = shape;
 };
+// Plain text and colours: only written when they change (a write, even of the same value, costs a style/layout pass)
+const setText = (el, v) => { if (el.textContent !== v) el.textContent = v; };
+const setColor = (el, v) => { if (el._c !== v) { el._c = v; el.style.color = v; } };
+// The big clock: while only the hundredths move, just that one text node changes (no HTML is parsed)
+function setClock(html) {
+  const el = $('clock');
+  if (el._html === html) return;
+  const i = html.lastIndexOf('<small>');
+  if (i > 0 && el._main === html.slice(0, i) && el.lastChild && el.lastChild.nodeName === 'SMALL' && el.lastChild.firstChild) {
+    el.lastChild.firstChild.nodeValue = html.slice(i + 7, -8);
+    el._html = html;
+    return;
+  }
+  setHtml(el, html);
+  el._main = i > 0 ? html.slice(0, i) : null;
+}
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const p2 = (n) => String(n).padStart(2, '0');
 const hms = (sec) => { const s = Math.floor(Math.max(0, sec)); return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60]; };
@@ -221,8 +237,8 @@ function applyLook(d) {
   fit();
 }
 darkOS.addEventListener('change', () => { lookKey = ''; applyLook(look); });   // Windows switched dark/light
-wt.onSnap((s) => { snap = s; applyLook(s.display); });
-wt.onSettings((s) => applyLook({ ...look, ...s, colors: look.colors }));
+wt.onSnap((s) => { snap = s; dirty = true; applyLook(s.display); });
+wt.onSettings((s) => { dirty = true; applyLook({ ...look, ...s, colors: look.colors }); });
 
 function shown(key, now, seg) {  // last saved value + time since, if that's what you're doing now
   const base = ((seg || snap.totals) || {})[key] || 0, age = now - snap.updated;
@@ -332,17 +348,17 @@ function paint() {
   const live = now - snap.updated < 10;
   const state = live ? snap.state : null;
   const colour = state ? COL[state] : (live && (snap.reason === 'left' || snap.reason === 'away_off') ? 'var(--red)' : 'var(--grey)');
-  if (!naming || naming.target !== 'title') $('t1').textContent = snap.title || 'Work Timer';
+  if (!naming || naming.target !== 'title') setText($('t1'), snap.title || 'Work Timer');
   const client = state ? snap.client : snap.last_client;
-  $('t2').textContent = !live ? 'Not connected' : !state
+  setText($('t2'), !live ? 'Not connected' : !state
     ? ({ held: 'Paused by you · click to start', left: 'Paused · no input', away_off: 'Paused · program in background' }[snap.reason] || 'Paused · no program open')
-    : [client && client !== '(no project open)' && client !== snap.title ? client : '', snap.hold === 'run' ? 'started by you' : snap.app].filter(Boolean).join(' · ');
+    : [client && client !== '(no project open)' && client !== snap.title ? client : '', snap.hold === 'run' ? 'started by you' : snap.app].filter(Boolean).join(' · '));
   const tk = `total:${view}`;
-  setHtml($('clock'), timeHtml(tk, shown(view, now), true));
-  $('clock').style.color = edit && edit.key === tk ? '#fff' : colour;
-  $('view').textContent = view.toUpperCase(); $('view').style.color = COL[view];
-  $('now').textContent = edit ? '0–9 · ← → · Enter' : ({ active: 'active', idle: 'idle', away: 'away' }[state] || 'paused');
-  $('now').style.color = edit ? 'var(--grey)' : colour;
+  setClock(timeHtml(tk, shown(view, now), true));
+  setColor($('clock'), edit && edit.key === tk ? '#fff' : colour);
+  setText($('view'), view.toUpperCase()); setColor($('view'), COL[view]);
+  setText($('now'), edit ? '0–9 · ← → · Enter' : ({ active: 'active', idle: 'idle', away: 'away' }[state] || 'paused'));
+  setColor($('now'), edit ? 'var(--grey)' : colour);
   setHtml($('modes'), STATES.map((k) => `<div data-k="${k}" class="${k === view ? 'on' : ''}" style="${k === view ? `border-bottom-color:${COL[k]}` : ''}">
     <span style="color:${COL[k]}">${k[0].toUpperCase()}</span><span>${rowTime(shown(k, now))}</span></div>`).join(''));
   paintInfo(now, live);
@@ -360,8 +376,8 @@ function paint() {
       + (look.bars ? `<span class="pbar"><i style="width:${total >= 1 && vals[view] > 0 ? Math.max(5, 100 * vals[view] / total) : 0}%"></i></span>` : '')
       + `<span class="pc">${total >= 1 ? Math.round(100 * vals[view] / total) + '%' : ''}</span><span class="t" style="color:${tc}">${timeHtml(key, vals[view], false)}</span></div>`;
   }).join('') : `<div class="empty">No segments today<br>${look.split_on_hover === false ? 'Right-click to start one' : 'Type a name below to start'}</div>`);
-  $('split').textContent = seg || $('name').value.trim() ? 'Split' : 'Start';
-  $('name').placeholder = 'Segment name';
+  setText($('split'), seg || $('name').value.trim() ? 'Split' : 'Start');
+  if ($('name').placeholder !== 'Segment name') $('name').placeholder = 'Segment name';
 }
 // the time since the last snapshot, while it counts on this project (so the run, budget and pay tick live)
 const liveExtra = (now) => ((snap.state === 'active' || (snap.basis === 'all' && snap.state)) && snap.project === snap.pproject && snap.client === snap.pclient ? Math.max(0, Math.min(5, now - snap.updated)) : 0);
@@ -379,8 +395,9 @@ function paintRun(now, state) {
     return `<div class="row${cls}"${it.comp != null ? ` title="${run.compare === 'best' ? 'Best' : 'Average'} ${rowTime(it.comp)}"` : ''}><span class="n">${esc(it.name)}</span>${d || '<span class="d"></span>'}<span class="t">${t}</span></div>`;
   });
   setHtml($('rows'), rows.join(''));
-  $('split').textContent = seg ? (run.next ? 'Split' : 'Finish') : 'Start';
-  $('name').placeholder = run.next ? `Next: ${run.next}` : 'Segment name';
+  setText($('split'), seg ? (run.next ? 'Split' : 'Finish') : 'Start');
+  const ph = run.next ? `Next: ${run.next}` : 'Segment name';
+  if ($('name').placeholder !== ph) $('name').placeholder = ph;
 }
 const hm = (sec) => { const m = Math.floor(Math.max(0, sec) / 60); return `${Math.floor(m / 60)}:${p2(m % 60)}`; };
 const cash = (c, v) => `${/^[A-Za-z]/.test(c) ? '' : c}${v >= 100 ? Math.round(v).toLocaleString() : v.toFixed(2).replace(/\.00$/, '')}${/^[A-Za-z]/.test(c) ? ' ' + c : ''}`;
@@ -400,9 +417,24 @@ function paintInfo(now, live) {
   }
   const html = parts.join('');
   setHtml($('info'), html);
-  $('info').classList.toggle('on', !!html);
+  if ($('info').classList.contains('on') !== !!html) $('info').classList.toggle('on', !!html);
 }
-function loop() { paint(); requestAnimationFrame(loop); }
+// Drawing: everything 10 times a second (and at once after a click, a key or new numbers); in between, only the
+// hundredths on the big clock, and only while that clock is running. Idle, the timer costs next to nothing.
+let dirty = true, lastSlot = -1;
+const redraw = () => { dirty = true; };
+for (const t of ['keydown', 'mousedown', 'mouseup', 'click', 'dblclick', 'input', 'focusin', 'focusout', 'contextmenu']) document.addEventListener(t, redraw, true);
+function fastClock(now) {
+  if (!snap || edit || !look.hundredths || look.show_timer === false) return;
+  if (snap.state !== view || now - snap.updated >= 5) return;   // that clock isn't moving
+  setClock(timeHtml(`total:${view}`, shown(view, now), true));
+}
+function loop() {
+  const now = Date.now() / 1000, slot = Math.floor(now * 10);
+  if (dirty || slot !== lastSlot) { dirty = false; lastSlot = slot; paint(); }
+  else fastClock(now);
+  requestAnimationFrame(loop);
+}
 
 // ---- the window is exactly as tall as the timer with the split box open; below the box it lets clicks through
 let lastFit = 0;

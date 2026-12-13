@@ -49,7 +49,7 @@ function tick() {
   } catch (e) { console.error(e); }
   try {
     if (settings.check()) applySettings();   // changed somewhere else (by hand, or by the panel)
-    if (tracker) { tracker.poll(now, sample()); lastSnap = tracker.snapshot(now); }
+    if (tracker) lastSnap = tracker.poll(now, sample());
     else lastSnap = remote.snapshot();
   } catch (e) { console.error(e); }
   push();
@@ -116,27 +116,46 @@ function createTimer() {
   });
   win.setAlwaysOnTop(settings.s.on_top, 'screen-saver');
   win.loadFile(path.join(__dirname, '..', 'renderer', 'timer.html'));
-  win.webContents.on('did-finish-load', () => { win.webContents.setZoomFactor(zoom()); applySettings(); tellUpdate(); });
+  win.webContents.on('did-finish-load', () => { win.webContents.setZoomFactor(zoom()); applySettings(); tellUpdate(); setTimeout(prewarmSettings, 2000); });
   win.once('ready-to-show', () => win.show());
   win.on('moved', savePos);
   win.on('closed', () => { win = null; app.quit(); });
 }
 
-function openSettings() {
-  if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.show(); settingsWin.focus(); return; }
-  const tb = win ? win.getBounds() : { x: 200, y: 200, width: 0 };
-  const W = 560, H = 640;
+// Settings opens instantly: a hidden copy is loaded ahead of time (a few seconds after start, and again after each
+// close), so a click only has to show it, with fresh numbers, next to the timer.
+const SET_W = 560, SET_H = 640;
+let quitting = false;
+function settingsSpot() {
+  const tb = win && !win.isDestroyed() ? win.getBounds() : { x: 200, y: 200, width: 0 };
   const d = screen.getDisplayMatching(tb).workArea;
-  const x = tb.x - W - 12 >= d.x ? tb.x - W - 12 : Math.min(tb.x + tb.width + 12, d.x + d.width - W);
+  const x = tb.x - SET_W - 12 >= d.x ? tb.x - SET_W - 12 : Math.min(tb.x + tb.width + 12, d.x + d.width - SET_W);
+  return { x, y: Math.max(d.y, Math.min(tb.y, d.y + d.height - SET_H)) };
+}
+function makeSettings() {
+  const at = settingsSpot();
   settingsWin = new BrowserWindow({
-    x, y: Math.max(d.y, Math.min(tb.y, d.y + d.height - H)), width: W, height: H, useContentSize: true, show: false,
+    x: at.x, y: at.y, width: SET_W, height: SET_H, useContentSize: true, show: false,
     frame: false, resizable: false, maximizable: false, fullscreenable: false, backgroundColor: darkUI() ? '#0f1012' : '#f3f4f6',
     alwaysOnTop: settings.s.on_top, title: 'Settings', icon: path.join(__dirname, '..', 'build', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js') },
   });
   settingsWin.loadFile(path.join(__dirname, '..', 'renderer', 'settings.html'));
-  settingsWin.once('ready-to-show', () => settingsWin.show());
-  settingsWin.on('closed', () => { settingsWin = null; });
+  settingsWin.on('closed', () => {
+    settingsWin = null;
+    if (!quitting) setTimeout(prewarmSettings, 500);   // ready for next time
+  });
+}
+function prewarmSettings() { if (!quitting && !settingsWin && win && !win.isDestroyed()) makeSettings(); }
+function openSettings() {
+  if (!settingsWin || settingsWin.isDestroyed()) makeSettings();
+  const sw = settingsWin;
+  if (sw.isVisible()) { sw.focus(); return; }
+  const at = settingsSpot();
+  sw.setBounds({ x: at.x, y: at.y, width: SET_W, height: SET_H });
+  sw.setAlwaysOnTop(settings.s.on_top);
+  const show = () => { if (!sw.isDestroyed()) { sw.webContents.send('settings', settingsState()); tellUpdate(); sw.show(); sw.focus(); } };
+  if (sw.webContents.isLoading()) sw.once('ready-to-show', show); else show();
 }
 
 function settingsState() {
@@ -238,7 +257,7 @@ ipcMain.on('open-link', (_e, key) => { if (LINKS[key]) shell.openExternal(LINKS[
 // ------------------------------------------------------------------ what the windows ask for
 ipcMain.on('cmd', (_e, cmd) => {
   const now = Date.now() / 1000;
-  if (tracker) { tracker.command(cmd, now); lastSnap = tracker.snapshot(now); tracker.writeLive(now); push(); }
+  if (tracker) { tracker.command(cmd, now); lastSnap = tracker.writeLive(now); push(); }
   else { remote.command(cmd); setTimeout(tick, 1100); }
 });
 ipcMain.on('fit', (_e, h) => { contentH = Math.max(40, Math.min(1200, Math.ceil(h))); fit(); });
@@ -397,5 +416,5 @@ function finish() {
   tracker = null; remote = null;
   if (lease) lease.release();
 }
-app.on('before-quit', () => { savePos(); finish(); });
+app.on('before-quit', () => { quitting = true; savePos(); finish(); });
 app.on('window-all-closed', () => app.quit());

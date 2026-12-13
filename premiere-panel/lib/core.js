@@ -321,8 +321,9 @@ class Tracker {
     const opened = fgApp || s.own ? [] : (s.windows ? s.windows(map) : []).filter((w) => apps.has(w[0]));
     const c = classify(fgApp, s.title, s.idle, opened, st.idle_after, stop);
     this.step(now, c, s.own && s.idle <= stop, s.idle > stop ? 'left' : 'none');
-    this.writeLive(now);
+    const snap = this.writeLive(now);
     if (now - this.savedAt >= AUTOSAVE) this.saveDay(now);
+    return snap;   // what live.json now says: the caller draws it without working it out again
   }
 
   // ---- segments
@@ -433,7 +434,8 @@ class Tracker {
     };
   }
 
-  writeLive(now) { writeJson(this.livef, this.snapshot(now)); }
+  /** Writes live.json and returns the snapshot it wrote. */
+  writeLive(now) { const snap = this.snapshot(now); writeJson(this.livef, snap); return snap; }
 }
 
 const numSeg = (r) => ({ ...r, active: parseFloat(r.active) || 0, idle: parseFloat(r.idle) || 0, away: parseFloat(r.away) || 0 });
