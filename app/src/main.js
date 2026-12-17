@@ -302,7 +302,7 @@ ipcMain.handle('snap', () => lastSnap);
 /** The timer as it is now: the tracker's own, or (while the panel counts) the panel's, from timer.json. */
 function currentTimer() {
   if (tracker) { tracker.flush(); return tracker.timer; }
-  return TM.load(DATA);
+  try { return TM.load(DATA, Date.now() / 1000, true); } catch (e) { return null; }   // read only: the panel owns it now
 }
 ipcMain.handle('timer:save', async (e) => {
   const t = currentTimer();

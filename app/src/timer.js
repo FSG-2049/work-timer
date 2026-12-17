@@ -74,23 +74,32 @@ function cleanTimer(raw, now = Date.now() / 1000) {
 const file = (data) => path.join(data, 'timer.json');
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8').replace(/^﻿/, ''));
 
-/** The current timer, or null if there is none yet. A damaged timer.json falls back to the copy in timer.json.bak and
- *  is moved aside (timer.broken-….json), never written over. */
-function load(data, now = Date.now() / 1000) {
-  const f = file(data);
-  if (!fs.existsSync(f) && !fs.existsSync(`${f}.bak`)) return null;
-  for (let i = 0; i < 3; i++) {   // a virus scanner or OneDrive holding it a moment
+const locked = (e) => !!(e && /EBUSY|EPERM|EACCES|EMFILE/.test(e.code || ''));
+/** Reads a timer file. null if it isn't there or is damaged; throws if something holds it (try again later). */
+function readTimer(f, now) {
+  let last = null;
+  for (let i = 0; i < 4; i++) {   // a virus scanner or OneDrive holding it a moment
     try { return cleanTimer(readJson(f), now); } catch (e) {
-      if (e && e.code === 'ENOENT') break;
-      if (!(e && /EBUSY|EPERM|EACCES/.test(e.code || ''))) break;
-      const until = Date.now() + 40; while (Date.now() < until) { /* brief wait */ }
+      if (e && e.code === 'ENOENT') return null;
+      if (!locked(e)) return null;   // damaged, or not a timer
+      last = e;
+      const until = Date.now() + 40 * (i + 1); while (Date.now() < until) { /* brief wait */ }
     }
   }
-  let bak = null;
-  try { bak = cleanTimer(readJson(`${f}.bak`), now); } catch (e) { /* none, or damaged too */ }
-  if (fs.existsSync(f)) {
-    try { fs.renameSync(f, path.join(data, `timer.broken-${iso(now).replace(/[:T]/g, '')}.json`)); } catch (e) { /* left where it is */ }
-  }
+  throw last;
+}
+
+/** The current timer, or null if there is none yet. A damaged timer.json falls back to the copy in timer.json.bak and
+ *  is moved aside (timer.broken-….json), never written over. A file that something holds (OneDrive, a virus scanner)
+ *  is not damaged: this throws, and the tracker tries again a second later, so the timer is never started again from
+ *  nothing. readOnly: change nothing on disk (for a window that isn't counting). */
+function load(data, now = Date.now() / 1000, readOnly = false) {
+  const f = file(data);
+  if (!fs.existsSync(f) && !fs.existsSync(`${f}.bak`)) return null;
+  const t = readTimer(f, now);
+  if (t) return t;
+  const bak = readTimer(`${f}.bak`, now);
+  if (!readOnly && fs.existsSync(f)) fs.renameSync(f, path.join(data, `timer.broken-${iso(now).replace(/[:T]/g, '')}.json`));   // if this fails, don't go on
   return bak;
 }
 

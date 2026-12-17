@@ -204,15 +204,20 @@ class Tracker {
    *  segment that was running, the budget and pay of the project you were on), so nothing jumps. */
   firstTimer(live, now) {
     const t = TM.newTimer(now);
-    for (const k of STATES) t.totals[k] = Math.max(0, this.tot[k]);
+    const shown = live && live.day === this.day && live.totals ? live.totals : {};   // what the clock last showed (the splits files can be a few seconds behind)
+    for (const k of STATES) t.totals[k] = Math.max(0, this.tot[k], +shown[k] || 0);
     t.name = live && live.title_custom && live.title ? String(live.title).slice(0, 60) : null;
     t.segments = this.segs.map((r) => { const s = TM.cleanSeg(r); this.store.updateSegment(r, s); return s; });
     if (live && live.segment) t.seg = TM.cleanRunning(live.segment, now);
+    if (!this.lastProj[1] && live) {   // the project the clock was about
+      const c = (live.segment && live.segment.client) || live.pclient || '', p = (live.segment && live.segment.client ? live.segment.project : live.pproject) || '';
+      if (c && c !== NO_PROJECT) this.lastProj = ['', c, p];
+    }
     const [, c, p] = this.lastProj;
     if (c && c !== NO_PROJECT) {
       this.bind(t, c, p);
       const doc = this.store.find(c, p);
-      if (doc && doc.budget) t.budget = doc.budget;
+      if (doc && doc.budget) t.budget = doc.budget;   // even with today's segments: the budget you had stays
       if (doc && doc.pay) t.pay = { ...doc.pay };
     }
     return t;
@@ -248,7 +253,10 @@ class Tracker {
   bind(t, client, project) {
     t.project = { client, project };
     const doc = this.store.find(client, project);
-    if (doc && !t.plan && !t.segments.length && !t.seg && runs.planOf(doc)) t.plan = doc.plan.slice();
+    const fresh = !t.segments.length && !t.seg;
+    if (doc && fresh && !t.plan && runs.planOf(doc)) t.plan = doc.plan.slice();
+    if (doc && fresh && !t.budget && doc.budget) t.budget = doc.budget;   // a new timer on a project starts with its budget and pay
+    if (doc && fresh && !t.pay && doc.pay) t.pay = { ...doc.pay };
     this.tv++;
   }
 

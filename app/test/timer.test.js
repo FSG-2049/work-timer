@@ -85,6 +85,17 @@ test('a damaged timer.json falls back to its copy and is moved aside, never writ
   assert.ok(fs.readdirSync(dir).some((n) => /^timer\.broken-.*\.json$/.test(n)), 'the damaged one is kept aside');
 });
 
+test('a timer.json something holds is not damaged: nothing is moved aside and nothing starts again from 0', () => {
+  const dir = tmp(), tr = tracker(dir);
+  run(tr, T0, 30, A);
+  tr.flush(T0 + 30);
+  const real = fs.readFileSync, busy = (f) => /timer\.json(\.bak)?$/.test(String(f));
+  fs.readFileSync = function (f, ...rest) { if (busy(f)) { const e = new Error('busy'); e.code = 'EBUSY'; throw e; } return real.call(this, f, ...rest); };
+  try { assert.throws(() => tracker(dir, T0 + 40), /busy/); } finally { fs.readFileSync = real; }
+  assert.ok(!fs.readdirSync(dir).some((n) => n.startsWith('timer.broken')), 'not moved aside');
+  assert.ok(tracker(dir, T0 + 41).timer.totals.active >= 29, 'once free, it opens as it was');
+});
+
 test('time counted while the timer wasn\'t kept (an older panel, or the seconds after its last save) is caught up', () => {
   const dir = tmp(), tr = tracker(dir);
   run(tr, T0, 60, A);
@@ -164,6 +175,9 @@ test('New timer keeps the old one; it can be opened again, and a saved file open
   run(tr, T0, 50, A);
   tr.command({ cmd: 'new_timer' }, T0 + 50);
   assert.strictEqual(tr.timer.totals.active, 0, 'a new timer starts at 0');
+  tr.command({ cmd: 'set_budget', text: '3h' }, T0 + 50);
+  tr.command({ cmd: 'new_timer' }, T0 + 50);
+  assert.strictEqual(tr.timer.budget, 3 * 3600, 'a new timer on the project keeps its budget');
   assert.strictEqual(tr.seg, null);
   const kept = TM.recent(dir);
   assert.strictEqual(kept.length, 1);
