@@ -9,6 +9,7 @@ const core = require('./core');
 const settingsMod = require('./settings');
 const dataMod = require('./data');
 const { Lease } = require('./lease');
+const TM = require('./timer');
 
 // Where your data lives: WORK_TIMER_DIR (tests), else the folder you picked in Settings, else Documents\work-timer.
 // WORK_TIMER_HOME stands in for your user folder in tests, so a test never touches the real pointer file.
@@ -296,6 +297,37 @@ ipcMain.handle('startup:set', (_e, on) => {
   return settingsState();
 });
 ipcMain.handle('snap', () => lastSnap);
+
+// ---- timers: save the one you have to a file, open one (yours, or one you saved), the ones kept from before
+/** The timer as it is now: the tracker's own, or (while the panel counts) the panel's, from timer.json. */
+function currentTimer() {
+  if (tracker) { tracker.flush(); return tracker.timer; }
+  return TM.load(DATA);
+}
+ipcMain.handle('timer:save', async (e) => {
+  const t = currentTimer();
+  if (!t) return { error: 'No timer yet.' };
+  const name = TM.label(t).replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').slice(0, 80);
+  const r = await dialog.showSaveDialog(parentWin(e), { title: 'Save timer', defaultPath: path.join(app.getPath('documents'), `${name}${TM.EXT}`),
+    filters: [{ name: 'Work Timer timer', extensions: ['wttimer'] }] });
+  if (r.canceled || !r.filePath) return null;
+  try { fs.writeFileSync(r.filePath, TM.toFile(t), 'utf8'); } catch (err) { return { error: `Couldn't save: ${err.message}` }; }
+  return { path: r.filePath, name: path.basename(r.filePath) };
+});
+ipcMain.handle('timer:open', async (e) => {
+  const r = await dialog.showOpenDialog(parentWin(e), { title: 'Open timer', properties: ['openFile'],
+    filters: [{ name: 'Work Timer timer', extensions: ['wttimer', 'json'] }] });
+  if (r.canceled || !r.filePaths.length) return null;
+  let t;
+  try {
+    if (fs.statSync(r.filePaths[0]).size > 20 * 1024 * 1024) return { error: 'File too large.' };
+    t = TM.fromFile(fs.readFileSync(r.filePaths[0], 'utf8'));
+  } catch (err) { return { error: err.message }; }
+  const now = Date.now() / 1000, cmd = { cmd: 'load_timer', timer: t };   // the timer you have now is kept in timers\
+  if (tracker) { tracker.command(cmd, now); lastSnap = tracker.writeLive(now); push(); } else { remote.command(cmd); setTimeout(tick, 1100); }
+  return { name: TM.label(t) };
+});
+ipcMain.handle('timer:recent', () => TM.recent(DATA, 10));
 
 // ---- planned splits: a LiveSplit splits file as a template
 ipcMain.handle('templates:import-lss', async (e) => {

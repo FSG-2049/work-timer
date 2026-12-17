@@ -65,12 +65,31 @@ class Store {
   load() {
     this.files.clear();
     let names = [];
-    try { names = fs.readdirSync(this.dir).filter((n) => n.toLowerCase().endsWith(EXT)); } catch { return; }
+    try { names = fs.readdirSync(this.dir).filter((n) => n.toLowerCase().endsWith(EXT)).sort(); } catch { return; }
+    const groups = new Map();
     for (const n of names) {
-      try {
-        const doc = readDoc(path.join(this.dir, n)), k = keyOf(doc.client, doc.project);
-        if (!this.files.has(k)) this.files.set(k, { file: path.join(this.dir, n), doc, dirty: false });
-      } catch { /* not ours or damaged: left alone */ }
+      const file = path.join(this.dir, n);
+      let doc;
+      try { doc = readRetry(file); } catch { continue; }   // not ours or damaged: left alone
+      const k = keyOf(doc.client, doc.project);
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push({ file, doc });
+    }
+    for (const [k, list] of groups) {
+      if (list.length === 1) { this.files.set(k, { ...list[0], dirty: false }); continue; }
+      // Several files for one project (one couldn't be read once, so another was started; or a copy): all of it counts,
+      // once. Copies of one file (same "created") keep the larger figure; files started separately are added up. The
+      // others are folded into the one with the project's own file name and, once that's saved, renamed to .merged.
+      const own = (fileName(list[0].doc.client === NO_PROJECT ? '' : list[0].doc.client, list[0].doc.project) + EXT).toLowerCase();
+      const main = list.find((x) => path.basename(x.file).toLowerCase() === own) || [...list].sort((a, b) => a.file.length - b.file.length)[0];
+      const byCreated = new Map();
+      for (const x of [main, ...list.filter((y) => y !== main)]) {
+        const c = String(x.doc.created || x.file);
+        if (!byCreated.has(c)) byCreated.set(c, x.doc); else foldInto(byCreated.get(c), x.doc, true);
+      }
+      const [first, ...rest] = [...byCreated.values()];
+      for (const d of rest) foldInto(first, d, false);
+      this.files.set(k, { file: main.file, doc: first, dirty: true, retire: list.filter((y) => y !== main).map((y) => y.file) });
     }
   }
 
@@ -134,6 +153,31 @@ class Store {
     d.segments.push(segOf(row));
     if (row.name && !e.doc.splits.includes(row.name)) e.doc.splits.push(row.name);
     this.touch(e, true);
+  }
+  /** A segment in its project's file: by its id, else by its start and name. */
+  locate(row) {
+    const e = this.files.get(keyOf(...clean(row.client, row.project)));
+    const d = e && e.doc.days.find((x) => x.date === (row.date || String(row.start || '').slice(0, 10)));
+    if (!d) return null;
+    let i = row.id ? d.segments.findIndex((s) => s.id === row.id) : -1;
+    if (i < 0) i = d.segments.findIndex((s) => s.start === row.start && s.name === row.name);
+    return i < 0 ? null : { e, d, i };
+  }
+  /** A segment changed (name, times, sub-splits): changed in its file too (added if it isn't there). */
+  updateSegment(before, after) {
+    const f = this.locate(before);
+    if (!f) { this.addSegment(after); return; }
+    f.d.segments[f.i] = segOf(after);
+    if (after.name && !f.e.doc.splits.includes(after.name)) f.e.doc.splits.push(after.name);
+    this.touch(f.e, true);
+  }
+  /** A segment deleted: moved to its day's "deleted" list (kept, never thrown away). */
+  removeSegment(row) {
+    const f = this.locate(row);
+    if (!f) { this.addDeleted(row); return; }
+    const [s] = f.d.segments.splice(f.i, 1);
+    f.d.deleted.push({ ...s, deleted: stamp() });
+    this.touch(f.e, true);
   }
   addDeleted(row) {
     const e = this.entry(row.client, row.project), d = this.dayOf(e, row.date);
@@ -203,6 +247,10 @@ class Store {
         fs.mkdirSync(this.dir, { recursive: true });
         writeAtomic(e.file, JSON.stringify(e.doc, null, 1) + '\n');
         e.dirty = false; n++;
+        for (const f of e.retire || []) {   // folded into this file: renamed, not deleted
+          try { fs.renameSync(f, fs.existsSync(`${f}.merged`) ? `${f}.${Date.now()}.merged` : `${f}.merged`); } catch (err) { console.error('retire', f, err.message); }
+        }
+        e.retire = null;
       } catch (err) { console.error('save', e.file, err.message); }   // stays dirty: tried again next time
     }
     return n;
@@ -261,8 +309,47 @@ class Store {
   }
 }
 
-const segOf = (r) => ({ name: String(r.name || '').slice(0, 60), start: r.start || '', end: r.end || '',
-  ...Object.fromEntries(STATES.map((k) => [k, r1(Math.max(0, parseFloat(r[k]) || 0))])) });
+const times = (r) => Object.fromEntries(STATES.map((k) => [k, r1(Math.max(0, parseFloat(r[k]) || 0))]));
+/** A segment as it's kept in a splits file. id and sub-splits only when it has them (older files have neither). */
+const segOf = (r) => {
+  const s = { name: String(r.name || '').slice(0, 60), start: r.start || '', end: r.end || '', ...times(r) };
+  if (r.id) s.id = String(r.id).slice(0, 20);
+  if (Array.isArray(r.subs) && r.subs.length) s.subs = r.subs.slice(0, 100).map((x) => ({ name: String(x.name || '').slice(0, 60), start: x.start || '', end: x.end || '', ...times(x) }));
+  return s;
+};
+
+/** Reads a splits file, trying again for a moment if something (OneDrive, a virus scanner) holds it. */
+function readRetry(file) {
+  for (let i = 0; ; i++) {
+    try { return readDoc(file); } catch (e) {
+      if (i >= 4 || !(e && /EBUSY|EPERM|EACCES/.test(e.code || ''))) throw e;
+      const until = Date.now() + 40 * (i + 1); while (Date.now() < until) { /* brief wait */ }
+    }
+  }
+}
+
+/** One project's file folded into another: a copy keeps the larger figure, a file started separately holds other time,
+ *  so its time is added. Segments are joined, repeats skipped. */
+function foldInto(into, from, copy) {
+  for (const sd of from.days || []) {
+    let d = into.days.find((x) => x.date === sd.date);
+    if (!d) { d = { date: sd.date, time: {}, segments: [], deleted: [] }; into.days.push(d); }
+    for (const [app, t] of Object.entries(sd.time || {})) {
+      const mine = d.time[app] || (d.time[app] = zeros());
+      for (const st of STATES) { const v = +t[st] || 0; mine[st] = r1(copy ? Math.max(mine[st] || 0, v) : (mine[st] || 0) + v); }
+    }
+    const have = new Set(d.segments.map((s) => s.id || `${s.start}|${s.name}`));
+    for (const s of sd.segments || []) if (!have.has(s.id || `${s.start}|${s.name}`)) d.segments.push(s);
+    const del = new Set(d.deleted.map((s) => `${s.start}|${s.name}`));
+    for (const s of sd.deleted || []) if (!del.has(`${s.start}|${s.name}`)) d.deleted.push(s);
+    d.segments.sort(byStart);
+  }
+  into.days.sort((a, b) => a.date.localeCompare(b.date));
+  for (const n of from.splits || []) if (!into.splits.includes(n)) into.splits.push(n);
+  if (!into.plan && !into.plan_off && Array.isArray(from.plan)) into.plan = from.plan;
+  if (!into.budget && from.budget) into.budget = from.budget;
+  if (!into.pay && from.pay) into.pay = from.pay;
+}
 
 /** Flat rows (the old CSV shape, or an export) as splits docs, ready to merge. */
 function docsFromRows(segments = [], time = [], deleted = []) {

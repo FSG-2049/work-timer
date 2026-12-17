@@ -36,11 +36,33 @@ and use the cog at the top right for Settings.
 From top to bottom:
 
 - **Title**: the project you're on, and what the timer is doing right now.
-- **The big clock**: today's time on this project. **Click it to start or pause the timer** (see below).
-- **A · I · A**: today's **Active**, **Idle** and **Away** totals. Click one to switch what the clock and the
+- **The big clock**: the timer's time. **Click it to start or pause the timer** (see below).
+- **A · I · A**: the timer's **Active**, **Idle** and **Away** totals. Click one to switch what the clock and the
   segments show.
 - **Segments or splits**: what you did and how long each took.
 - **Budget and pay**: shown once you've set them (see [Budget and pay](#6-budget-and-pay)).
+
+### The timer only resets when you tell it to
+
+The timer keeps going until you start a new one. Opening, closing or switching projects doesn't reset it, and nor
+does midnight, closing the app, a crash, a restart or the Premiere panel taking over. When nothing is counting (no
+editing program open, or you're away from the PC), it pauses and carries on from where it was. It's saved every few
+seconds and after every change.
+
+The timer belongs to the first project it counts on: that's its title. Time on other projects still counts, for
+example your After Effects comps for the same edit, and still goes into those projects' own files for your reports.
+
+Right-click › **Timer**:
+
+- **Set time…** puts a time back, for example from a timer that wasn't saved. Type `3:24:10`, `2h 15m` or `4:30`
+  (4 h 30 min). It sets what the clock shows now (Active, Idle or Away).
+- **Save timer…** saves the timer to a `.wttimer` file, wherever you like.
+- **Open timer…** opens a saved `.wttimer` file. The timer you have now is kept (see below).
+- **Recent timers** lists the timers you've left. Click one to bring it back.
+- **New timer…** starts again at 0. Click it twice to confirm. The old timer isn't deleted: it goes into Recent
+  timers.
+
+Nothing is thrown away: every timer you leave is kept in `timers\` (the newest 60).
 
 ### Active, idle, away
 
@@ -120,6 +142,20 @@ The running segment is highlighted in blue. Each row shows its active time, with
 Switch the clock to **Idle** or **Away** and each segment shows that time instead, with its share of the segment as a
 percentage and a small bar.
 
+### Sub-splits
+
+A **sub-split** is a smaller step inside the running segment, for example *Intro*, *Act 1* and *Outro* inside
+*Rough cut*. Sub-splits show under their segment, indented and slightly smaller, with their bar, % and time lined up
+with the segment's.
+
+- Type a name and press **Shift+Enter**, or click **Sub** next to Split (it shows while a segment is running).
+- Or right-click and pick a name under **Sub-split**.
+- A new sub-split ends the previous one. Shift+Enter with the box empty, or right-click › **End sub-split**, ends it.
+- Splitting to the next segment ends the sub-split too.
+
+A segment's time includes its sub-splits. Double-click a sub-split's name or time to change it, and hover it for
+**✕** to delete it. With planned splits, each split shows its sub-splits underneath.
+
 ## 5. Planned splits (templates)
 
 If your projects follow the same steps, plan them as splits, like a speedrun route.
@@ -132,10 +168,10 @@ If your projects follow the same steps, plan them as splits, like a speedrun rou
 2. Use ▲ ▼ to reorder splits and ✕ to remove one.
 3. Tick **Default** on a template and every new project starts with it.
 
-**To give a project its splits**, right-click the timer and pick a template under **Project**. **No splits** takes
-them off.
+**To give the timer its splits**, right-click it and pick a template under **Timer**. **No splits** takes them off.
+The project remembers the template, so its next timer starts with it.
 
-Once a project has splits, the timer shows the whole run:
+Once the timer has splits, it shows the whole run:
 
 - **Finished splits** show their time and the difference against your other projects. A green **−5:00** means 5
   minutes faster; a red **+5:00** means 5 minutes slower.
@@ -155,7 +191,7 @@ time. Segments that aren't in the template stay listed in italics at the bottom.
 
 ## 6. Budget and pay
 
-Right-click the timer. Under **Project**:
+Right-click the timer. Under **Timer**:
 
 - **Budget…**: how long the project should take. Type `6h`, `4:30`, `90m`, `1h 30m` or `1.5`. Type `0` to remove it.
 - **Pay…**: what the project pays. Type `$450`, `450€`, `£300` or `1.200,50 €`. A plain number uses your last
@@ -169,6 +205,9 @@ The timer then shows:
 - the **pay**, and your **actual hourly rate**, which is pay ÷ time spent so far. Next to it is the rate the budget
   works out to (pay ÷ budget). The actual rate is green while it's at or above that, and red when it's below.
 
+**Time used is the timer's time**: all of it, including time counted before you set the budget, time with no project
+open and time you started by hand. Set time… changes it too.
+
 **Which time counts:** Settings › General › **Budget and pay use**. *Active* counts active time only. *All* counts
 active, idle and away time.
 
@@ -176,7 +215,7 @@ active, idle and away time.
 
 You can correct anything right on the timer:
 
-- **Double-click a time**, on the big clock or on a segment. Its hours, minutes or seconds are selected. Type over
+- **Double-click a time**, on the big clock, a segment or a sub-split. Its hours, minutes or seconds are selected. Type over
   them. **← →** or **Tab** move between parts, **↑ ↓** nudge the value, **Enter** saves and **Esc** cancels.
 - **Double-click a name**, the title or a segment's, to rename it. The title is the project's file name until you
   rename it. Clear it to go back.
@@ -279,9 +318,16 @@ Everything is saved in **`Documents\work-timer`**. To open the splits folder, ri
 - `projects\<project> (<client>).wtsplits`: one file per project, in readable JSON. It holds the project's splits,
   budget and pay, and one entry per day you worked on it, with that day's time and segments. Segments you delete are
   kept in the file, so nothing is ever lost.
+- `timer.json`: the timer, with its segments, sub-splits, budget and pay, saved every few seconds.
+  `timer.json.bak` is a copy no more than a minute old. If `timer.json` is ever damaged, the timer opens from the
+  copy, and the damaged file is kept as `timer.broken-….json`.
+- `timers\`: every timer you left (New timer, or opening another), newest 60. Right-click › Recent timers.
 - `settings.json`: your settings.
-- `live.json`: the running segment, written every second, so a crash or a closed window doesn't lose it.
-- `backups\`: a zip of your splits files once a day. The newest 14 are kept.
+- `live.json`: what the timer shows, written every second for the Premiere panel.
+- `backups\`: a zip of your splits files and timers once a day. The newest 14 are kept.
+
+If two files ever exist for one project, for example because one couldn't be read for a moment, both are counted.
+The second is folded into the first and renamed to `.merged`. Nothing is deleted.
 
 The timer saves by itself every few seconds and on every split or edit. It writes a temporary file first and then
 swaps it in, so a file is never left half-written.

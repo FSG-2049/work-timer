@@ -109,12 +109,21 @@ const colors = (s) => ({ ...(THEMES[s.theme] || THEMES['Speedrun classic']), ...
 
 /** Settings that re-read themselves when the file changes (the panel or a text editor may change them). */
 class Live {
-  constructor(data) { this.data = data; this.mtime = undefined; this.s = load(data); this.check(); }
+  constructor(data) { this.data = data; this.mtime = undefined; this.s = null; this.check(); if (!this.s) this.s = clean({}); }
+  /** Re-reads settings.json if it changed. A file caught half-written (the panel or Settings saving it that moment) is
+   *  read again next time; what you had stays in use meanwhile, so it never falls back to the defaults (and a later
+   *  save never writes the defaults over your settings). */
   check() {
     let m = null;
-    try { m = fs.statSync(file(this.data)).mtimeMs; } catch { /* none yet */ }
+    try { m = fs.statSync(file(this.data)).mtimeMs; } catch { /* none (yet) */ }
     if (m === this.mtime) return false;
-    this.mtime = m; this.s = load(this.data);
+    if (m == null) { this.mtime = m; if (this.s) return false; this.s = clean({}); return true; }
+    let raw;
+    try { raw = JSON.parse(fs.readFileSync(file(this.data), 'utf8').replace(/^\uFEFF/, '')); } catch {
+      if (this.s) return false;   // try again next second
+      raw = {};
+    }
+    this.mtime = m; this.s = clean(raw);
     return true;
   }
   set(patch) { this.s = clean({ ...this.s, ...patch }); save(this.data, this.s); this.check(); return this.s; }

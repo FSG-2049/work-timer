@@ -64,6 +64,20 @@
   .row.cur .pbar i { background:linear-gradient(#8FB2FF, #4A7FF7); }
   .row.cur .pc { color:#C8D4F0; }
   .row .t { font-weight:700; min-width:58px; text-align:right; font-variant-numeric:tabular-nums; }
+  /* sub-splits: under their segment, indented and a little smaller; bar, % and time stay in the same columns */
+  .row { position:relative; }
+  .row.sub { height:22px; padding-left:24px; font-size:12px; }
+  .row.sub::before { content:''; position:absolute; left:13px; top:0; bottom:0; width:1px; background:var(--uiline); }
+  .row.sub.last::before { bottom:50%; }
+  .row.sub::after { content:''; position:absolute; left:13px; top:50%; width:6px; height:1px; background:var(--uiline); }
+  .row.sub .n { color:var(--grey); }
+  .row.sub .t { font-weight:600; font-size:12px; }
+  .row.sub .pbar { height:6px; }
+  .row.sub.in { background:rgba(51,115,244,.16); }
+  .row.sub.cur { background:rgba(51,115,244,.42); color:#fff; text-shadow:none; }
+  .row.sub.cur .n { color:#fff; }
+  html.light .row.sub.in { background:rgba(51,115,244,.08); }
+  html.light .row.sub.cur { background:linear-gradient(#6f9cf8, #4a7ff0); }
   /* hover a finished segment: ✕ and + take the place of its bar and % (never on top of them) */
   .row .tools { display:none; gap:3px; min-width:74px; justify-content:flex-end; text-shadow:none; }
   .row:hover .tools { display:flex; }
@@ -118,6 +132,15 @@
          cursor:pointer; transition:background .1s, transform .08s; }
   .btn:hover { background:#4a84f7; }
   .btn:active { transform:scale(.97); }
+  .btn.subb { min-width:0; padding:0 10px; background:var(--ui2); color:var(--uifg); border:1px solid var(--uiline); font-weight:600; }
+  .btn.subb:hover { background:var(--menuhov); }
+  .btn.subb[hidden] { display:none; }
+  #menu .it.confirm { background:#c42b1c; color:#fff; }
+  #menu .it.confirm svg { stroke:#fff; }
+  #menu .it .sm { color:var(--uimut); font-size:11px; margin-left:auto; padding-left:10px; white-space:nowrap; }
+  #menu .recent { max-height:180px; overflow:auto; }
+  #menu .msg { color:var(--uimut); font-size:11.5px; padding:4px 8px; }
+  #menu .msg.err { color:var(--behind); }
 
   /* right-click menu */
   #menu { position:fixed; min-width:196px; background:var(--menu); border:1px solid var(--uiline); color:var(--uifg);
@@ -165,14 +188,14 @@
   <div class="modes" id="modes"></div>
   <div id="rows"></div>
   <div id="info"></div>
-  <div id="strip"><div><div class="strip"><input id="name" placeholder="Segment name" spellcheck="false"><button class="btn" id="split">Start</button></div></div></div>
+  <div id="strip"><div><div class="strip"><input id="name" placeholder="Segment name" spellcheck="false" title="Enter: split · Shift+Enter: sub-split"><button class="btn subb" id="subBtn" hidden title="Sub-split inside the running segment (Shift+Enter)">Sub</button><button class="btn" id="split">Start</button></div></div></div>
 </div>
 <div id="menu"></div>
 <script>
 const STATES = ['active', 'idle', 'away'];
 const COL = { active: 'var(--green)', idle: 'var(--yellow)', away: 'var(--red)' };
 const PRESETS = ['Importing', 'Syncing', 'Cutting', 'Sound', 'Colour', 'Graphics', 'Captions', 'Exporting', 'Revisions'];
-const MAXV = [999, 59, 59], ROW_H = 26, STRIP_H = 41;
+const MAXV = [999, 59, 59], ROW_H = 26, SUB_H = 22, STRIP_H = 41;
 const $ = (id) => document.getElementById(id);
 // Redraws only what changed. When only the text differs (a running time), the text is changed in place, so the
 // elements under the mouse stay the same ones and clicks and double-clicks land while the numbers keep running.
@@ -265,14 +288,31 @@ function split(name) {
   else if (snap && snap.segment) send({ cmd: 'end' });
   else $('name').focus();
 }
+/** A sub-split inside the running segment (with no segment running, it starts one). An empty box ends the sub-split. */
+function subSplit(name) {
+  name = (name == null ? $('name').value : name).trim();
+  if (name) { send({ cmd: 'sub', name }); $('name').value = ''; }
+  else if (snap && snap.segment && snap.segment.sub) send({ cmd: 'sub_end' });
+  else { $('name').focus(); $('name').placeholder = 'Sub-split name'; }
+}
 
-// ---- what each on-screen time is: 'total:active', 'run:idle', 'seg:3:away'
-function targetOf(key) { const [kind, a, b] = key.split(':'); return kind === 'seg' ? { kind, i: +a, k: b } : { kind, k: a }; }
+// ---- what each on-screen time is: 'total:active', 'run:idle', 'seg:3:away', 'sub:3:1:active' (i or j may be 'run')
+const idx = (v) => (v === 'run' ? 'run' : +v);
+function targetOf(key) {
+  const [kind, a, b, c] = key.split(':');
+  return kind === 'seg' ? { kind, i: +a, k: b } : kind === 'sub' ? { kind, i: idx(a), j: idx(b), k: c } : { kind, k: a };
+}
+function subOf(i, j) {
+  const seg = i === 'run' ? snap.segment : (snap.segments || []).find((x) => x.i === i);
+  if (!seg) return null;
+  return j === 'run' ? seg.sub : (seg.subs || []).find((x) => x.j === j);
+}
 function valueOf(key, now) {
   const t = targetOf(key);
   if (!snap) return 0;
   if (t.kind === 'total') return shown(t.k, now);
   if (t.kind === 'run') return snap.segment ? shown(t.k, now, snap.segment) : 0;
+  if (t.kind === 'sub') { const s = subOf(t.i, t.j); return !s ? 0 : t.j === 'run' ? shown(t.k, now, s) : s[t.k]; }
   const r = (snap.segments || []).find((x) => x.i === t.i);
   return r ? r[t.k] : 0;
 }
@@ -291,6 +331,7 @@ function commitEdit() {
   const v = e.f[0] * 3600 + e.f[1] * 60 + e.f[2], t = targetOf(e.key);
   if (t.kind === 'total') send({ cmd: 'set_total', state: t.k, value: v });
   else if (t.kind === 'run') send({ cmd: 'edit_running', [t.k]: v });
+  else if (t.kind === 'sub') send({ cmd: 'edit_sub', i: t.i, j: t.j, [t.k]: v });
   else send({ cmd: 'edit_seg', i: t.i, [t.k]: v });
 }
 document.addEventListener('keydown', (ev) => {
@@ -338,6 +379,7 @@ function commitName(cancel) {
   if (n.target === 'title') { if (name !== n.before || !name) send({ cmd: 'title', name }); }
   else if (!name) return;
   else if (n.target === 'run') send({ cmd: 'rename', name });
+  else if (typeof n.target === 'string' && n.target.startsWith('sub:')) { const [, i, j] = n.target.split(':'); send({ cmd: 'edit_sub', i: idx(i), j: idx(j), name }); }
   else send({ cmd: 'edit_seg', i: n.target, name });
 }
 
@@ -364,31 +406,59 @@ function paint() {
   paintInfo(now, live);
   if (naming && naming.target !== 'title') return;   // don't redraw the row you're typing a name into
   const seg = snap.segment;
+  $('subBtn').hidden = !seg;
   if (snap.run && look.show_segments !== false) { paintRun(now, state); return; }
-  const rows = (snap.segments || []).map((r) => ({ r, cur: false })).concat(seg ? [{ r: seg, cur: true }] : []).slice(-look.rows);
-  setHtml($('rows'), rows.length ? rows.map(({ r, cur }) => {
-    const vals = Object.fromEntries(STATES.map((k) => [k, cur ? shown(k, now, seg) : r[k]]));
+  // every segment with its sub-splits under it, then the running one with its own
+  const list = [];
+  const subsOf = (r, i, inCur) => (r.subs || []).map((s) => ({ sub: true, r: s, i, j: s.j, inCur }));
+  for (const r of snap.segments || []) list.push({ r, i: r.i }, ...subsOf(r, r.i, false));
+  if (seg) {
+    list.push({ r: seg, i: 'run', cur: true }, ...subsOf(seg, 'run', true));
+    if (seg.sub) list.push({ sub: true, r: seg.sub, i: 'run', j: 'run', inCur: true, cur: true });
+  }
+  list.forEach((x, n) => { if (x.sub) x.last = !(list[n + 1] && list[n + 1].sub); });
+  const rows = fitRows(list, list.length - 1);
+  setHtml($('rows'), rows.length ? rows.map((x) => {
+    const { r, cur } = x;
+    const vals = Object.fromEntries(STATES.map((k) => [k, cur ? shown(k, now, r) : r[k]]));
     const total = vals.active + vals.idle + vals.away;
-    const key = cur ? `run:${view}` : `seg:${r.i}:${view}`;
-    const tc = cur && state === view && view !== 'active' ? COL[view] : cur ? '#fff' : 'var(--fg)';
-    const tools = cur ? '' : `<span class="tools"><span class="del" data-del="${r.i}" title="Delete">✕</span><span data-add="${r.i + 1}" title="Insert below">+</span></span>`;
-    return `<div class="row${cur ? ' cur' : ''}"><span class="n" data-name="${cur ? 'run' : r.i}">${esc(r.name)}</span>${tools}`
+    const key = x.sub ? `sub:${x.i}:${x.j}:${view}` : cur ? `run:${view}` : `seg:${r.i}:${view}`;
+    const tc = cur && state === view && view !== 'active' ? COL[view] : cur || x.inCur ? (x.sub && !cur ? 'var(--fg)' : '#fff') : 'var(--fg)';
+    const nameKey = x.sub ? `sub:${x.i}:${x.j}` : cur ? 'run' : r.i;
+    const tools = x.sub ? (cur ? '' : `<span class="tools"><span class="del" data-delsub="${x.i}:${x.j}" title="Delete sub-split">✕</span></span>`)
+      : cur ? '' : `<span class="tools"><span class="del" data-del="${r.i}" title="Delete">✕</span><span data-add="${r.i + 1}" title="Insert below">+</span></span>`;
+    const cls = x.sub ? ` sub${cur ? ' cur' : x.inCur ? ' in' : ''}${x.last ? ' last' : ''}` : cur ? ' cur' : '';
+    return `<div class="row${cls}"><span class="n" data-name="${nameKey}">${esc(r.name)}</span>${tools}`
       + (look.bars ? `<span class="pbar"><i style="width:${total >= 1 && vals[view] > 0 ? Math.max(5, 100 * vals[view] / total) : 0}%"></i></span>` : '')
       + `<span class="pc">${total >= 1 ? Math.round(100 * vals[view] / total) + '%' : ''}</span><span class="t" style="color:${tc}">${timeHtml(key, vals[view], false)}</span></div>`;
-  }).join('') : `<div class="empty">No segments today<br>${look.split_on_hover === false ? 'Right-click to start one' : 'Type a name below to start'}</div>`);
+  }).join('') : `<div class="empty">No segments yet<br>${look.split_on_hover === false ? 'Right-click to start one' : 'Type a name below to start'}</div>`);
   setText($('split'), seg || $('name').value.trim() ? 'Split' : 'Start');
-  if ($('name').placeholder !== 'Segment name') $('name').placeholder = 'Segment name';
+  const ph = seg && seg.sub ? `In ${seg.name}: ${seg.sub.name}` : 'Segment name';
+  if ($('name').placeholder !== ph && document.activeElement !== $('name')) $('name').placeholder = ph;
+}
+/** The rows that fit (sub-splits are shorter), keeping row `anchor` in view with one row above it. */
+function fitRows(list, anchor) {
+  const max = Math.max(1, look.rows) * ROW_H + 1, H = (x) => (x.sub ? SUB_H : ROW_H);
+  let s = Math.max(0, Math.min(anchor - 1, list.length - 1)), e = s, h = 0;
+  while (e < list.length && h + H(list[e]) <= max) { h += H(list[e]); e++; }
+  while (s > 0 && h + H(list[s - 1]) <= max) { s--; h += H(list[s]); }
+  return list.slice(s, e);
 }
 // the time since the last snapshot, while it counts on this project (so the run, budget and pay tick live)
-const liveExtra = (now) => ((snap.state === 'active' || (snap.basis === 'all' && snap.state)) && snap.project === snap.pproject && snap.client === snap.pclient ? Math.max(0, Math.min(5, now - snap.updated)) : 0);
+// (the timer counts whichever project is open, so this is all of it)
+const liveExtra = (now) => ((snap.state === 'active' || (snap.basis === 'all' && snap.state)) ? Math.max(0, Math.min(5, now - snap.updated)) : 0);
 const delta = (d) => { const a = Math.abs(d), s = d < 0 ? '−' : '+'; return a < 60 ? `${s}${Math.round(a)}` : `${s}${rowTime(a)}`; };
 function paintRun(now, state) {
   const run = snap.run, seg = snap.segment, extra = snap.state === 'active' ? liveExtra(now) : 0;   // splits are active time
   const items = run.items.map((it) => (it.state === 'current' ? { ...it, time: it.time + extra, delta: it.comp != null && it.time + extra > it.comp ? it.time + extra - it.comp : null } : it));
-  const fit = Math.max(1, look.rows), cur = Math.max(0, items.findIndex((x) => x.state === 'current' || x.state === 'next'));
-  const start = Math.max(0, Math.min(cur - 1, items.length - fit));   // keep the current split in view, with one done above it
-  const shownItems = items.slice(start, start + fit);
-  const rows = shownItems.map((it) => {
+  const list = [];
+  for (const it of items) {
+    list.push(it);
+    (it.subs || []).forEach((s, n, all) => list.push({ sub: true, name: s.name, time: s.time + (s.cur ? extra : 0), cur: s.cur, inCur: it.state === 'current', last: n === all.length - 1 }));
+  }
+  const anchor = Math.max(0, list.findIndex((x) => !x.sub && (x.state === 'current' || x.state === 'next')));
+  const rows = fitRows(list, anchor).map((it) => {   // keep the current split in view, with one done above it
+    if (it.sub) return `<div class="row sub${it.cur ? ' cur' : it.inCur ? ' in' : ''}${it.last ? ' last' : ''}"><span class="n">${esc(it.name)}</span><span class="d"></span><span class="t">${rowTime(it.time)}</span></div>`;
     const cls = it.state === 'current' ? ' cur' : it.state === 'next' ? ' next' : it.state === 'extra' ? ' extra' : '';
     const d = it.delta == null ? '' : `<span class="d ${it.delta <= 0 ? 'ahead' : 'behind'}">${delta(it.delta)}</span>`;
     const t = it.state === 'next' ? (it.comp != null ? rowTime(it.comp) : '—') : rowTime(it.time);
@@ -498,6 +568,12 @@ const ICON = {
   min: '<svg viewBox="0 0 16 16"><path d="M3 8h10"/></svg>',
   close: '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
   update: '<svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.8h-2.8"/></svg>',
+  clock: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8.5" r="5.5"/><path d="M8 5.5v3l2 1.5M6.5 1.5h3"/></svg>',
+  sub: '<svg viewBox="0 0 16 16"><path d="M4 3v6.5h8M9.5 7l2.5 2.5L9.5 12"/></svg>',
+  save: '<svg viewBox="0 0 16 16"><path d="M3 2.5h8l2 2v9H3zM5.5 2.5v3h5v-3M5 13.5v-4h6v4"/></svg>',
+  open: '<svg viewBox="0 0 16 16"><path d="M2 4.5h4l1.5 1.5H14v6.5H2zM8 8v3.5M6.5 9.5 8 8l1.5 1.5"/></svg>',
+  recent: '<svg viewBox="0 0 16 16"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v2.3h2.3M8 5v3.2l2 1.3"/></svg>',
+  reset: '<svg viewBox="0 0 16 16"><path d="M8 2.5v4M4.2 4.6a5 5 0 1 0 7.6 0"/></svg>',
 };
 let updateReady = null;   // a newer version is downloaded: the menu offers a restart
 wt.onUpdate((v) => { updateReady = v; });
@@ -507,15 +583,23 @@ function closeMenu() { if (!menuOpen()) return; $('menu').classList.remove('open
 function openMenu(x, y) {
   const names = [...new Set(((snap && snap.names) || []).concat(look.presets || PRESETS))].slice(0, 10);
   const seg = snap && snap.segment;
-  const tpls = look.templates || [], proj = snap && snap.hasProject ? snap.pproject || snap.pclient : '';
+  const tpls = look.templates || [], title = (snap && snap.title) || 'Timer';
   $('menu').innerHTML = `<div class="h">${seg ? 'Split' : 'Start'}</div>
     <div class="chips">${names.map((n) => `<span data-n="${esc(n)}">${esc(n)}</span>`).join('')}</div>
+    ${seg ? `<div class="h">Sub-split<em>in ${esc(seg.name)}</em></div>
+    <div class="chips">${names.map((n) => `<span data-sub="${esc(n)}">${esc(n)}</span>`).join('')}</div>` : ''}
+    ${seg && seg.sub ? `<div class="it" data-a="subend">${ICON.sub}End sub-split<span class="sm">${esc(seg.sub.name)}</span></div>` : ''}
     ${seg ? `<div class="it" data-a="end">${ICON.end}End segment</div>` : ''}
     <div class="it" data-a="add">${ICON.add}Insert segment</div>
-    ${proj ? `<hr><div class="h">Project<em>${esc(proj)}</em></div>
+    ${snap ? `<hr><div class="h">Timer<em>${esc(title)}</em></div>
     <div class="chips">${tpls.map((t) => `<span data-tpl="${esc(t)}">${esc(t)}</span>`).join('')}${snap.run ? '<span data-tpl="">No splits</span>' : ''}${tpls.length ? '' : '<span data-a="settings">New template…</span>'}</div>
+    <div class="it" data-a="settime">${ICON.clock}Set time…<span class="v">${view[0].toUpperCase() + view.slice(1)} ${hmsText(shown(view, Date.now() / 1000))}</span></div>
     <div class="it" data-a="budget">${ICON.budget}Budget…<span class="v">${snap.budget ? hm(snap.budget.total) : ''}</span></div>
-    <div class="it" data-a="pay">${ICON.pay}Pay…<span class="v">${snap.pay ? cash(snap.pay.currency, snap.pay.amount) : ''}</span></div>` : ''}
+    <div class="it" data-a="pay">${ICON.pay}Pay…<span class="v">${snap.pay ? cash(snap.pay.currency, snap.pay.amount) : ''}</span></div>
+    <div class="it" data-a="save">${ICON.save}Save timer…</div>
+    <div class="it" data-a="open">${ICON.open}Open timer…</div>
+    <div class="it" data-a="recent">${ICON.recent}Recent timers<span class="sm">›</span></div>
+    <div class="it" data-a="new" title="The timer you have now is kept: Recent timers brings it back">${ICON.reset}New timer…</div>` : ''}
     <hr><div class="seg">${STATES.map((k) => `<div data-v="${k}" class="${k === view ? 'on' : ''}">${k[0].toUpperCase() + k.slice(1)}</div>`).join('')}</div><hr>
     ${updateReady ? `<div class="it upd" data-a="update" title="${typeof updateReady === 'string' ? 'Version ' + esc(updateReady) : ''}">${ICON.update}Restart to update</div>` : ''}
     <div class="it" data-a="settings">${ICON.gear}Settings…</div>
@@ -534,13 +618,16 @@ function openMenu(x, y) {
 document.addEventListener('contextmenu', (e) => { e.preventDefault(); commitEdit(); commitName(); openMenu(e.clientX, e.clientY); });
 // Budget… and Pay… turn into a box in place: Enter sets it (empty or 0 clears), Esc closes. The main process reads what
 // you typed and answers with the next snapshot; if it couldn't read it, the box stays open and shakes.
+const hmsText = (sec) => { const [h, m, s] = hms(sec); return `${h}:${p2(m)}:${p2(s)}`; };
 const FIELDS = {
+  settime: { cmd: 'set_time', hint: 'e.g. 3:24:10 or 2h 15m', value: () => hmsText(shown(view, Date.now() / 1000)), now: () => Math.round((snap.totals || {})[view] || 0), extra: () => ({ state: view }) },
   budget: { cmd: 'set_budget', hint: 'e.g. 6h, 4:30, 90m', value: () => (snap.budget ? hm(snap.budget.total) : ''), now: () => snap.budget && snap.budget.total },
   pay: { cmd: 'set_pay', hint: 'e.g. $500', value: () => (snap.pay ? cash(snap.pay.currency, snap.pay.amount) : ''), now: () => snap.pay && `${snap.pay.currency}${snap.pay.amount}` },
 };
 function openField(kind, item) {
   const f = FIELDS[kind];
-  item.outerHTML = `<div class="it field"><input id="fieldIn" data-kind="${kind}" placeholder="${f.hint}" value="${esc(f.value())}" spellcheck="false"></div>`;
+  const v = f.value();
+  item.outerHTML = `<div class="it field"><input id="fieldIn" data-kind="${kind}" data-was="${esc(v)}" placeholder="${f.hint}" value="${esc(v)}" spellcheck="false"></div>`;
   $('fieldIn').focus(); $('fieldIn').select(); fit();
 }
 $('menu').addEventListener('keydown', (e) => {
@@ -548,9 +635,10 @@ $('menu').addEventListener('keydown', (e) => {
   if (e.key === 'Escape') return closeMenu();
   if (e.key !== 'Enter') return;
   const el = e.target, f = FIELDS[el.dataset.kind], before = JSON.stringify(f.now()), text = el.value.trim();
-  send({ cmd: f.cmd, text });
+  const typed = el.dataset.was;   // what the box showed when it opened
+  send({ cmd: f.cmd, text, ...(f.extra ? f.extra() : {}) });
   setTimeout(() => {   // changed, or cleared on purpose: done; otherwise it wasn't readable
-    if (JSON.stringify(f.now()) !== before || !text || text === '0' || text === f.value()) closeMenu();
+    if (JSON.stringify(f.now()) !== before || !text || text === '0' || text === typed) closeMenu();
     else { el.classList.remove('bad'); void el.offsetWidth; el.classList.add('bad'); el.select(); }
   }, 1300);
 });
@@ -558,18 +646,59 @@ $('menu').addEventListener('click', (e) => {
   if (e.target.id === 'fieldIn') return;
   const tp = e.target.closest('[data-tpl]');
   if (tp) { send(tp.dataset.tpl ? { cmd: 'set_plan', template: tp.dataset.tpl } : { cmd: 'set_plan', splits: null }); closeMenu(); return; }
-  const fd = e.target.closest('[data-a="budget"], [data-a="pay"]');
+  const fd = e.target.closest('[data-a="budget"], [data-a="pay"], [data-a="settime"]');
   if (fd) return openField(fd.dataset.a, fd);
+  const rk = e.target.closest('[data-kept]');
+  if (rk) { send({ cmd: 'restore_timer', file: rk.dataset.kept }); closeMenu(); return; }
+  const tm = e.target.closest('[data-a="recent"], [data-a="new"], [data-a="save"], [data-a="open"]');
+  if (tm) return timerAction(tm.dataset.a, tm);
+  const sb = e.target.closest('[data-sub]');
+  if (sb) { subSplit(sb.dataset.sub); closeMenu(); return; }
   const n = e.target.closest('[data-n]'), a = e.target.closest('[data-a]'), v = e.target.closest('[data-v]');
   if (n) split(n.dataset.n);
   if (v) setView(v.dataset.v);
   if (a) ({
-    end: () => send({ cmd: 'end' }),
+    end: () => send({ cmd: 'end' }), subend: () => send({ cmd: 'sub_end' }),
     add: () => addSegment(((snap && snap.segments) || []).length ? snap.segments[snap.segments.length - 1].i + 1 : 0),
     settings: () => wt.openSettings(), update: () => wt.installUpdate(), folder: () => wt.openFolder(), min: () => wt.minimize(), quit: () => wt.quit(),
   })[a.dataset.a]();
   closeMenu();
 });
+
+// Timers: New (with a second click to be sure), Save to a file, Open a file, and the ones kept from before
+const ago = (t) => { const d = Date.now() / 1000 - t; return d < 3600 ? `${Math.max(1, Math.round(d / 60))} min ago` : d < 86400 ? `${Math.round(d / 3600)} h ago` : `${Math.round(d / 86400)} d ago`; };
+function menuMsg(item, text, err) {
+  const m = document.createElement('div'); m.className = `msg${err ? ' err' : ''}`; m.textContent = text;
+  item.replaceWith(m); fit();
+}
+async function timerAction(a, item) {
+  if (a === 'new') {
+    if (!item.classList.contains('confirm')) {
+      item.classList.add('confirm');
+      item.innerHTML = `${ICON.reset}Click again: new timer at 0<span class="sm">this one is kept</span>`;
+      return;
+    }
+    send({ cmd: 'new_timer' }); closeMenu(); return;
+  }
+  if (a === 'recent') {
+    const list = await wt.recentTimers();
+    const box = document.createElement('div'); box.className = 'recent';
+    box.innerHTML = list.length ? list.map((t) => `<div class="it" data-kept="${esc(t.file)}" title="Open it (the timer you have now is kept)">${esc(t.name)}<span class="sm">${rowTime(t.totals.active)} · ${ago(t.updated)}</span></div>`).join('')
+      : '<div class="msg">None yet. A timer is kept here when you start a new one or open another.</div>';
+    item.replaceWith(box); fit(); return;
+  }
+  if (a === 'save') {
+    const r = await wt.saveTimer();
+    if (r && r.error) menuMsg(item, r.error, true);
+    else if (r) menuMsg(item, `Saved ${r.name}`);
+    return;
+  }
+  if (a === 'open') {
+    const r = await wt.openTimer();
+    if (r && r.error) menuMsg(item, r.error, true);
+    else if (r) { closeMenu(); }
+  }
+}
 
 function addSegment(at) {
   send({ cmd: 'insert_seg', i: at, name: 'New segment' });
@@ -606,17 +735,22 @@ document.addEventListener('dblclick', (ev) => {
   const t = ev.target.closest('.row .t');
   if (t) { const p = t.querySelector('.p:last-child'); if (p) return startEdit(p.dataset.key, 2); }
   const n = ev.target.closest('[data-name]');
-  if (n) return startName(n, n.dataset.name === 'run' ? 'run' : +n.dataset.name);
+  if (n) return startName(n, n.dataset.name === 'run' ? 'run' : n.dataset.name.startsWith('sub:') ? n.dataset.name : +n.dataset.name);
   if (ev.target.closest('#t1')) return startName($('t1'), 'title');
 });
 $('modes').addEventListener('mousedown', (e) => { const d = e.target.closest('[data-k]'); if (d && e.button === 0) setView(d.dataset.k); });   // on press: instant
 $('rows').addEventListener('click', (e) => {
-  const d = e.target.closest('[data-del]'), a = e.target.closest('[data-add]');
+  const d = e.target.closest('[data-del]'), a = e.target.closest('[data-add]'), ds = e.target.closest('[data-delsub]');
+  if (ds) { const [i, j] = ds.dataset.delsub.split(':'); send({ cmd: 'delete_sub', i: idx(i), j: idx(j) }); }
   if (d) send({ cmd: 'delete_seg', i: +d.dataset.del });
   if (a) addSegment(+a.dataset.add);
 });
 $('split').addEventListener('click', () => split());
-$('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') split(); if (e.key === 'Escape') { $('name').value = ''; $('name').blur(); } });
+$('subBtn').addEventListener('click', () => subSplit());
+$('name').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { if (e.shiftKey) subSplit(); else split(); }
+  if (e.key === 'Escape') { $('name').value = ''; $('name').blur(); }
+});
 $('setBtn').addEventListener('click', () => wt.openSettings());
 $('minBtn').addEventListener('click', () => wt.minimize());
 $('closeBtn').addEventListener('click', () => wt.quit());

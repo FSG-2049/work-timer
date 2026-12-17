@@ -200,7 +200,7 @@ function zip(files, when = new Date()) {
   return Buffer.concat([...locals, cd, end]);
 }
 
-const BACKUP_FILES = ['paid.csv', 'settings.json'];   // plus every splits file in projects\
+const BACKUP_FILES = ['paid.csv', 'settings.json', 'timer.json'];   // plus every splits file in projects\ and every kept timer in timers\
 const BACKUP_RX = /^work-timer-(\d{4}-\d{2}-\d{2})\.zip$/;
 
 /** Once a day: backups\work-timer-<date>.zip of your data (every splits file). Keeps the newest `keep`.
@@ -212,6 +212,9 @@ function dailyBackup(data, now = Date.now() / 1000, keep = 14) {
   for (const n of BACKUP_FILES) { try { files.push({ name: n, data: fs.readFileSync(path.join(data, n)) }); } catch { /* not there yet */ } }
   try {
     for (const n of fs.readdirSync(path.join(data, 'projects'))) if (n.endsWith(SP.EXT)) files.push({ name: `projects/${n}`, data: fs.readFileSync(path.join(data, 'projects', n)) });
+  } catch { /* none yet */ }
+  try {
+    for (const n of fs.readdirSync(path.join(data, 'timers'))) if (n.endsWith('.wttimer')) files.push({ name: `timers/${n}`, data: fs.readFileSync(path.join(data, 'timers', n)) });
   } catch { /* none yet */ }
   if (!files.length) return null;
   fs.mkdirSync(dir, { recursive: true });
@@ -230,7 +233,7 @@ function backupInfo(data) {
 }
 
 // ------------------------------------------------------------------ where the data lives
-const DATA_FILES = ['paid.csv', 'settings.json', 'live.json'];
+const DATA_FILES = ['paid.csv', 'settings.json', 'live.json', 'timer.json'];
 const hasData = (dir) => hasCsv(dir) || new SP.Store(dir).hasData();
 
 /** Adds everything in `from` that `to` doesn't have yet (merged: repeats skipped, nothing counted twice). */
@@ -248,6 +251,13 @@ function copyData(from, to) {
     const a = path.join(from, f), b = path.join(to, f);
     if (fs.existsSync(a) && !fs.existsSync(b)) { fs.copyFileSync(a, b); n++; }
   }
+  try {   // the timers you kept
+    const td = path.join(from, 'timers'), to2 = path.join(to, 'timers');
+    for (const f of fs.readdirSync(td)) {
+      if (!f.endsWith('.wttimer') || fs.existsSync(path.join(to2, f))) continue;
+      fs.mkdirSync(to2, { recursive: true }); fs.copyFileSync(path.join(td, f), path.join(to2, f)); n++;
+    }
+  } catch { /* none */ }
   const src = readAll(from), dst = new SP.Store(to);   // the splits files (and old CSVs, if never converted), merged in
   const res = dst.merge(src.docs());
   n += dst.save();

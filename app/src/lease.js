@@ -11,7 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const STALE = 5;   // seconds
+const STALE = 15;   // seconds: a counter busy for less (a heavy export, a slow disk) keeps counting
 
 class Lease {
   constructor(data, who) {

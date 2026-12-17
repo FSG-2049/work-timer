@@ -76,7 +76,7 @@ test('set_total saves a correction; edit, delete and insert segments', () => {
   tr.command({ cmd: 'edit_seg', i: 0, name: 'Alpha', idle: 90 }, T0 + 31);
   tr.command({ cmd: 'insert_seg', i: 1, name: 'Forgot' }, T0 + 32);
   tr.command({ cmd: 'delete_seg', i: 2 }, T0 + 33);
-  assert.deepStrictEqual(tr.segs.map((r) => r.name), ['Alpha', 'Forgot']);
+  assert.deepStrictEqual(tr.timer.segments.map((r) => r.name), ['Alpha', 'Forgot']);
   tr.flush();
   const back = new (require('../src/splits').Store)(dir);
   assert.deepStrictEqual(back.segments().map((r) => r.name), ['Alpha', 'Forgot']);

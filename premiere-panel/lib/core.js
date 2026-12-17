@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { Store, convertCsv } = require('./splits');
 const runs = require('./runs');
+const TM = require('./timer');
 
 const STATES = ['active', 'idle', 'away'];
 const APPS = {
@@ -22,7 +23,7 @@ function isOwn(exe, title, pid, myPid) {
 }
 const ACTIVE_LIMIT = 60;  // no mouse/keyboard for this long while the app is in front = idle
 const IDLE_LIMIT = 300;   // no input for 5 min = you've left the PC: nothing counts
-const FLUSH = 15;         // changed splits files are saved at least this often (seconds)
+const FLUSH = 5;          // changed splits files and the timer are saved at least this often (seconds)
 const MAX_GAP = 5;        // a longer gap between polls (sleep, hibernate) isn't counted
 const AUTOSAVE = 120;     // a full save at least this often (seconds), on top of the FLUSH saves
 
@@ -157,9 +158,11 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 const sameKey = (a, b) => (a ? a.join('\u0001') : '') === (b ? b.join('\u0001') : '');
 const zeros = () => ({ active: 0, idle: 0, away: 0 });
 
-/** Counts active / idle / away seconds (polled about once a second) and the named segments you split, the way
- *  LiveSplit counts splits. The only writer of time.csv and segments.csv; others send it commands through
- *  commands.txt and read its state from live.json. */
+/** Counts active / idle / away seconds (polled about once a second) into two places: the project files (by day, project
+ *  and app, for reports) and the timer (what the clock shows, see timer.js). Segments, sub-splits, budget, pay and
+ *  planned splits belong to the timer, so the project in front, midnight or a restart never change them. The only
+ *  writer of the splits files and timer.json while it holds the lease; others send it commands through commands.txt
+ *  and read its state from live.json. */
 class Tracker {
   constructor(data, settings, now = Date.now() / 1000) {
     this.data = data;
@@ -170,26 +173,83 @@ class Tracker {
     this.cmdf = path.join(data, 'commands.txt');
     this.livef = path.join(data, 'live.json');
     this.day = dayOf(now);
+    this.lastProj = ['', '', ''];   // [app, client, project] last seen, so the title stays while you're away
     this.loadToday();
     this.cur = null;        // [state, app, client, project] right now, or null
-    this.reason = 'none';   // why nothing counts: 'none' (no app open), 'left' (away from the PC), 'away_off'
+    this.reason = 'none';   // why nothing counts: 'none' (no app open), 'left' (away from the PC), 'away_off', 'held'
     this.last = null;
     this.hold = null;       // you clicked the clock: 'pause' = nothing counts, 'run' = counts as active; null = automatic
     this.owner = null;      // the lease id of whoever runs this tracker (see lease.js), written into live.json
     this.auto = null;       // what the screen says, before your click
-    this.seg = null;
     this.savedAt = 0;
-    this.lastProj = this.lastProj || ['', '', ''];   // [app, client, project] last seen, so the title stays while you're away
-    this.title = null;              // a name you typed for the title; null = the open project's name
     this.flushedAt = now;
-    try {   // carry on a segment that was running when the timer was closed or crashed
-      const live = JSON.parse(fs.readFileSync(this.livef, 'utf8'));
-      this.title = live.title_custom ? live.title : null;
-      // a handover between the app and a panel (or a quick restart) keeps your start/pause; a long gap clears it
-      if (['pause', 'run'].includes(live.hold) && now - live.updated < 60) this.hold = live.hold;
-      const s = live.segment;
-      if (s && s.name) this.seg = { name: s.name, start: s.start || now, client: s.client || '', project: s.project || '', ...Object.fromEntries(STATES.map((k) => [k, +s[k] || 0])) };
-    } catch { /* first run */ }
+    this.tv = 0;            // goes up when the timer's segments or plan change (the run is worked out again)
+    this.saver = new TM.Saver(data);
+    let live = null;
+    try { live = JSON.parse(fs.readFileSync(this.livef, 'utf8')); } catch { /* first run, or mid-write */ }
+    const kept = TM.load(data, now);
+    this.timer = kept || this.firstTimer(live, now);
+    if (kept) this.catchUp(live, now);
+    // a handover between the app and a panel (or a quick restart) keeps your start/pause; a long gap clears it
+    if (live && ['pause', 'run'].includes(live.hold) && now - live.updated < 60) this.hold = live.hold;
+    const tp = this.timer.project;
+    if (tp && !this.lastProj[1]) this.lastProj = ['', tp.client, tp.project];
+    this.saveTimer(now);
+  }
+
+  /** The running segment (kept in the timer). */
+  get seg() { return this.timer.seg; }
+
+  /** The first start with timers: the timer carries on from what the clock showed (today's time, today's segments, the
+   *  segment that was running, the budget and pay of the project you were on), so nothing jumps. */
+  firstTimer(live, now) {
+    const t = TM.newTimer(now);
+    for (const k of STATES) t.totals[k] = Math.max(0, this.tot[k]);
+    t.name = live && live.title_custom && live.title ? String(live.title).slice(0, 60) : null;
+    t.segments = this.segs.map((r) => { const s = TM.cleanSeg(r); this.store.updateSegment(r, s); return s; });
+    if (live && live.segment) t.seg = TM.cleanRunning(live.segment, now);
+    const [, c, p] = this.lastProj;
+    if (c && c !== NO_PROJECT) {
+      this.bind(t, c, p);
+      const doc = this.store.find(c, p);
+      if (doc && doc.budget) t.budget = doc.budget;
+      if (doc && doc.pay) t.pay = { ...doc.pay };
+    }
+    return t;
+  }
+
+  /** Time and segments counted while the timer wasn't being kept (by an older Work Timer or panel, or in the seconds
+   *  between the last save of the timer and of the splits files) are added to it: the splits files are the record of
+   *  everything counted, and the timer remembers how much of it it had already seen. */
+  catchUp(live, now) {
+    const t = this.timer, seen = t.seen;
+    if (seen && seen.day <= this.day) {
+      let d = seen.day;
+      for (let n = 0; n < 62 && d <= this.day; n++) {
+        const tot = d === this.day ? this.tot : this.store.dayTotals(d);
+        for (const k of STATES) t.totals[k] += Math.max(0, tot[k] - (d === seen.day ? seen.totals[k] : 0));
+        d = nextDay(d);
+      }
+    }
+    const since = TM.iso(t.updated), have = new Set(t.segments.map((s) => `${s.start}|${s.name}`));
+    let added = false;
+    for (const r of this.store.segments((d) => d >= (seen ? seen.day : this.day))) {
+      if (r.id || !(String(r.start) > since) || have.has(`${r.start}|${r.name}`)) continue;
+      const s = TM.cleanSeg(r);
+      t.segments.push(s); this.store.updateSegment(r, s); added = true;
+    }
+    if (added) t.segments.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+    // a segment an older Work Timer started: it only kept it in live.json
+    if (live && !live.timer_id && live.updated > t.updated && live.segment && live.segment.name) t.seg = TM.cleanRunning(live.segment, now);
+  }
+
+  /** The timer is about this project from now on (the first one it counts on): its title, and its planned splits if
+   *  the timer has none yet. Time on other projects still counts (and goes into their own files). */
+  bind(t, client, project) {
+    t.project = { client, project };
+    const doc = this.store.find(client, project);
+    if (doc && !t.plan && !t.segments.length && !t.seg && runs.planOf(doc)) t.plan = doc.plan.slice();
+    this.tv++;
   }
 
   // ---- counting
@@ -198,21 +258,25 @@ class Tracker {
     const gap = this.last == null ? 0 : Math.max(0, Math.min(now - this.last, MAX_GAP));
     this.last = now;
     this.readCommands(now);
+    const t = this.timer;
     if (this.cur && gap) {             // the time since the last poll belongs to the state we were in
-      const st = this.cur[0];
+      const st = this.cur[0], seg = t.seg;
       this.tot[st] += gap;
-      if (this.seg) {
-        this.seg[st] += gap;
-        if (!this.seg.client && this.cur[2] !== NO_PROJECT) [this.seg.client, this.seg.project] = [this.cur[2], this.cur[3]];
+      t.totals[st] += gap;
+      if (seg) {
+        seg[st] += gap;
+        if (seg.sub) seg.sub[st] += gap;
+        if (!seg.client && this.cur[2] !== NO_PROJECT) [seg.client, seg.project] = [this.cur[2], this.cur[3]];
       }
       this.store.addTime(this.day, this.cur[2], this.cur[3], this.cur[1], st, gap);   // into that project's splits file
+      if (!t.project && this.cur[2] !== NO_PROJECT) this.bind(t, this.cur[2], this.cur[3]);
     }
     const d = dayOf(now);
-    if (d !== this.day) {              // midnight: today's numbers start again (a running segment carries on)
-      this.flush();
-      this.saveDay(now);
+    if (d !== this.day) {              // midnight: the day's own numbers start again (the timer carries on)
+      this.flush(now);
       this.day = d; this.tot = zeros(); this.segs = [];
       if (this.hold === 'run') this.hold = null;   // a start you forgot doesn't run on into the next day
+      this.saveTimer(now);
     }
     let key;
     if (own && this.auto) key = this.auto;           // clicking the timer isn't leaving Premiere
@@ -225,7 +289,7 @@ class Tracker {
     this.cur = key;
     if (key && key[2] !== NO_PROJECT) this.lastProj = key.slice(1);
     if (key) this.checkTemplate(key);
-    if (now - this.flushedAt >= FLUSH) { this.flushedAt = now; this.flush(); }
+    if (now - this.flushedAt >= FLUSH) { this.flushedAt = now; this.flush(now); }
   }
 
   /** Your start/pause on top of what the screen says. Started: active time on the project in front, else the last one. */
@@ -233,7 +297,8 @@ class Tracker {
     if (this.hold === 'pause') { this.reason = 'held'; return null; }
     if (this.hold !== 'run' || (key && key[0] === 'active')) return key;
     if (key && key[2] !== NO_PROJECT) return ['active', ...key.slice(1)];
-    const [app, client, project] = this.lastProj;
+    const tp = this.timer.project;
+    const [app, client, project] = this.lastProj[1] || !tp ? this.lastProj : ['', tp.client, tp.project];
     return ['active', app || (key && key[1]) || 'Work Timer', client || NO_PROJECT, client ? project : ''];
   }
 
@@ -252,55 +317,71 @@ class Tracker {
     const doc = this.store.find(key[2], key[3]);
     if (!doc) return;                      // its file appears with the first counted second; checked then
     this._planChecked = k;
-    const st = this.settings.s, t = (st.templates || []).find((x) => x.name === st.template_default);
-    if (t && t.splits.length && runs.shouldApplyTemplate(doc, APP_ORDER.includes(key[1]))) this.store.setPlan(key[2], key[3], t.splits);
+    const st = this.settings.s, tpl = (st.templates || []).find((x) => x.name === st.template_default);
+    if (!(tpl && tpl.splits.length && runs.shouldApplyTemplate(doc, APP_ORDER.includes(key[1])))) return;
+    this.store.setPlan(key[2], key[3], tpl.splits);
+    const t = this.timer, tp = t.project;
+    if (tp && tp.client === doc.client && tp.project === doc.project && !t.plan && !t.segments.length && !t.seg) { t.plan = tpl.splits.slice(); this.tv++; }
   }
+
+  /** The timer's segments as a splits doc, for the run view. */
+  runDoc() { return { plan: this.timer.plan, days: [{ date: '', segments: this.timer.segments }] }; }
 
   /** A segment already running when you pick splits becomes the next planned split (keeping its time), so the run
    *  starts counting at once instead of the segment sitting outside it. */
-  joinPlan(ap) {
-    const doc = this.store.find(ap[0], ap[1]), plan = runs.planOf(doc), seg = this.seg;
-    if (!plan || !seg || (seg.client && (seg.client !== doc.client || seg.project !== doc.project))) return;
-    if (plan.some((n) => runs.norm(n) === runs.norm(seg.name))) return;
-    const pos = runs.position(plan, doc, null);
+  joinPlan() {
+    const t = this.timer, plan = t.plan, seg = t.seg;
+    if (!plan || !seg || plan.some((n) => runs.norm(n) === runs.norm(seg.name))) return;
+    const pos = runs.position(plan, this.runDoc(), null);
     if (pos.next >= 0) seg.name = plan[pos.next];
   }
 
   /** The currency you used last, for pay typed without one. */
   lastCurrency() {
+    if (this.timer.pay) return this.timer.pay.currency;
     let best = null;
     for (const d of this.store.docs()) if (d.pay && d.pay.currency && (!best || String(d.updated) > String(best.updated))) best = d;
     return best ? best.pay.currency : '$';
   }
 
-  /** The project the timer is about: the one in front, else the last one you had open. */
+  /** The project the timer is about (its own, else the one in front or the last one open), or null. */
   activeProject() {
+    const tp = this.timer.project;
+    if (tp) return [tp.client, tp.project];
     if (this.cur && this.cur[2] !== NO_PROJECT) return [this.cur[2], this.cur[3]];
     const [, c, p] = this.lastProj;
     return c ? [c, p] : null;
   }
 
-  /** The run, budget and pay for the project in front (cached: comparisons only change when segments do). */
-  projectView() {
-    const ap = this.activeProject(), st = this.settings.s;
-    const doc = ap ? this.store.find(ap[0], ap[1]) : null;
-    const out = { pclient: ap ? ap[0] : '', pproject: ap ? ap[1] : '', run: null, budget: null, pay: null, basis: st.pay_time };
-    if (doc) {
-      const runSeg = this.seg && this.seg.client === doc.client && this.seg.project === doc.project ? this.seg : null;
-      if (runs.planOf(doc)) {
-        const ck = `${this.store.segVersion || 0}|${doc.client}|${doc.project}`;
-        if (!this._comps || this._comps.k !== ck) this._comps = { k: ck, map: runs.comparisons(this.store.docs(), doc) };
-        out.run = runs.runView(doc, runSeg, this._comps.map, st.compare);
-      }
-      const m = runs.money(doc, st.pay_time);
-      out.budget = m.budget; out.pay = m.pay;
+  /** The run, budget and pay, all from the timer: the budget's "used" is the timer's own time, whatever was counted
+   *  before the budget was set and whichever project was open. */
+  timerView() {
+    const t = this.timer, st = this.settings.s, tp = t.project;
+    const out = { pclient: tp ? tp.client : '', pproject: tp ? tp.project : '', run: null, budget: null, pay: null, basis: st.pay_time, hasProject: true };
+    if (t.plan) {
+      const ck = `${this.store.segVersion || 0}|${this.tv}|${tp ? tp.client + '\u0000' + tp.project : ''}`;
+      if (!this._comps || this._comps.k !== ck) this._comps = { k: ck, map: runs.comparisons(this.store.docs(), tp ? this.store.find(tp.client, tp.project) : null) };
+      out.run = runs.runView(this.runDoc(), t.seg, this._comps.map, st.compare);
     }
-    out.hasProject = !!doc;
+    const used = st.pay_time === 'all' ? t.totals.active + t.totals.idle + t.totals.away : t.totals.active;
+    if (t.budget) out.budget = { total: t.budget, used };
+    if (t.pay) {
+      const { amount, currency } = t.pay;
+      out.pay = { amount, currency, used, actual: used >= 60 ? amount / (used / 3600) : null, planned: t.budget ? amount / (t.budget / 3600) : null };
+    }
     return out;
   }
 
-  /** Saves the splits files that changed (whole and safely; at most FLUSH seconds of counting is ever unsaved). */
-  flush() { this.store.save(); }
+  /** Saves the splits files that changed and the timer (whole and safely; at most FLUSH seconds is ever unsaved). */
+  flush(now = Date.now() / 1000) { this.store.save(); this.saveTimer(now); }
+
+  /** Saves the timer, with how much of today's counted time it has seen (see catchUp). */
+  saveTimer(now = Date.now() / 1000) {
+    const t = this.timer;
+    t.updated = now;
+    t.seen = { day: this.day, totals: Object.fromEntries(STATES.map((k) => [k, Math.round(this.tot[k] * 10) / 10])) };
+    try { this.saver.save(t, now); } catch (e) { console.error('timer save', e.message); }   // tried again at the next flush
+  }
 
   /** Today's numbers and segments, from the splits files. */
   loadToday() {
@@ -326,84 +407,158 @@ class Tracker {
     return snap;   // what live.json now says: the caller draws it without working it out again
   }
 
-  // ---- segments
+  // ---- segments and sub-splits
+  startSeg(name, now) {
+    const seg = { id: TM.rid(), name, start: now, client: '', project: '', ...zeros(), subs: [], sub: null };
+    if (this.cur && this.cur[2] !== NO_PROJECT) [seg.client, seg.project] = [this.cur[2], this.cur[3]];
+    this.timer.seg = seg;
+    this.tv++;
+  }
+  /** Ends the running sub-split (it stays in its segment). */
+  finishSub(now) {
+    const seg = this.timer.seg, s = seg && seg.sub;
+    if (!s) return;
+    seg.subs.push(TM.cleanSub({ ...s, start: iso(s.start), end: iso(now) }));
+    seg.sub = null;
+    this.tv++;
+  }
+  /** Ends the running segment: into the timer's list and into its project's splits file. */
+  finishSeg(now) {
+    const t = this.timer, s = t.seg;
+    if (!s) return;
+    this.finishSub(now);
+    const row = TM.cleanSeg({ ...s, date: dayOf(s.start), start: iso(s.start), end: iso(now) });
+    this.store.addSegment(row);
+    t.segments.push(row);
+    if (row.date === this.day) this.segs.push(row);
+    t.seg = null;
+    this.tv++;
+  }
+
+  /** Puts another timer in place of this one. The one you leave is kept in timers\ first; if it can't be kept, nothing
+   *  changes. Returns whether it changed. */
+  replaceTimer(next, now) {
+    this.finishSeg(now);
+    try { TM.archive(this.data, this.timer, now); } catch (e) { console.error('timer archive', e.message); return false; }
+    next.id = TM.rid();
+    this.timer = next;
+    this.hold = null;
+    this._comps = null;
+    this.tv++;
+    if (!next.project && this.cur && this.cur[2] !== NO_PROJECT && next.totals.active + next.totals.idle + next.totals.away === 0) this.bind(next, this.cur[2], this.cur[3]);
+    return true;
+  }
+
   command(cmd, now) {
     const name = String((cmd && cmd.name) || '').trim().slice(0, 60);
-    const what = cmd && cmd.cmd;
+    const what = cmd && cmd.cmd, t = this.timer;
     let changed = true;
     if (what === 'toggle') { this.toggle(); return; }
-    if ((what === 'split' || what === 'end') && this.seg) {
-      const s = this.seg;
-      const row = { date: dayOf(s.start), start: iso(s.start), end: iso(now), name: s.name, client: s.client, project: s.project,
-        ...Object.fromEntries(STATES.map((k) => [k, Math.round(s[k] * 10) / 10])) };
-      this.store.addSegment(row);
-      if (row.date === this.day) this.segs.push(row);
-      this.seg = null;
-    }
-    if (what === 'split' && name) {
-      this.seg = { name, start: now, client: '', project: '', ...zeros() };
-      if (this.cur && this.cur[2] !== NO_PROJECT) [this.seg.client, this.seg.project] = [this.cur[2], this.cur[3]];
-    } else if (what === 'rename' && name && this.seg) this.seg.name = name;
-    else if (what === 'title') this.title = name || null;      // your own name for the title; empty = the project's
-    else if (what === 'edit_running' && this.seg) {             // fix the running segment: name and/or times
-      if (name) this.seg.name = name;
-      for (const k of STATES) if (cmd[k] != null) this.seg[k] = Math.max(0, +cmd[k] || 0);
-    } else if (what === 'set_total' && STATES.includes(cmd.state)) this.setTotal(cmd.state, Math.max(0, +cmd.value || 0), now);
-    else if (what === 'edit_seg' || what === 'delete_seg' || what === 'insert_seg') this.editSegment(what, cmd, name);
-    else if (what === 'set_plan' || what === 'set_budget' || what === 'set_pay') {   // for the project in front (or the last one open)
-      const ap = this.activeProject();
-      if (!ap) changed = false;
-      else if (what === 'set_plan') {
-        const t = cmd.template ? (this.settings.s.templates || []).find((x) => x.name === cmd.template) : null;
-        this.store.setPlan(ap[0], ap[1], t ? t.splits : Array.isArray(cmd.splits) ? cmd.splits : null);
-        this.joinPlan(ap);
-      } else if (what === 'set_budget') {
-        const sec = cmd.text != null ? runs.parseDuration(cmd.text) : Math.max(0, +cmd.seconds || 0);
-        if (sec == null) changed = false; else this.store.setBudget(ap[0], ap[1], sec);
-      } else {
-        const pay = runs.parsePay(cmd.text, this.lastCurrency());
-        if (pay == null) changed = false; else this.store.setPay(ap[0], ap[1], pay || null);
-      }
-    }
-    else changed = what === 'split' || what === 'end';
+    if ((what === 'split' || what === 'end') && t.seg) this.finishSeg(now);
+    if (what === 'split' && name) this.startSeg(name, now);
+    else if (what === 'sub' && name) {                          // a sub-split inside the running segment
+      if (!t.seg) this.startSeg(name, now);
+      else { this.finishSub(now); t.seg.sub = { id: TM.rid(), name, start: now, ...zeros() }; this.tv++; }
+    } else if (what === 'sub_end') { if (t.seg && t.seg.sub) this.finishSub(now); else changed = false; }
+    else if (what === 'rename' && name && t.seg) { t.seg.name = name; this.tv++; }
+    else if (what === 'title') t.name = name || null;          // your own name for the timer; empty = the project's
+    else if (what === 'edit_running' && t.seg) {                // fix the running segment: name and/or times
+      if (name) t.seg.name = name;
+      for (const k of STATES) if (cmd[k] != null) t.seg[k] = Math.max(0, +cmd[k] || 0);
+      this.tv++;
+    } else if ((what === 'set_total' || what === 'set_time') && STATES.includes(cmd.state)) {
+      const v = cmd.text != null ? runs.parseDuration(cmd.text) : Math.max(0, +cmd.value || 0);
+      if (v == null) changed = false; else this.setTime(cmd.state, v);
+    } else if (what === 'edit_seg' || what === 'delete_seg' || what === 'insert_seg') this.editSegment(what, cmd, name, now);
+    else if (what === 'edit_sub' || what === 'delete_sub') this.editSub(what, cmd, name);
+    else if (what === 'set_plan') {
+      const tpl = cmd.template ? (this.settings.s.templates || []).find((x) => x.name === cmd.template) : null;
+      const splits = tpl ? tpl.splits : Array.isArray(cmd.splits) ? cmd.splits : null;
+      t.plan = splits && splits.length ? splits.map((x) => String(x).trim().slice(0, 60)).filter(Boolean).slice(0, 50) : null;
+      if (t.project) this.store.setPlan(t.project.client, t.project.project, t.plan);   // the project's next timer starts with it too
+      this.joinPlan();
+      this.tv++;
+    } else if (what === 'set_budget') {
+      const sec = cmd.text != null ? runs.parseDuration(cmd.text) : Math.max(0, +cmd.seconds || 0);
+      if (sec == null) changed = false;
+      else { t.budget = Math.round(sec); if (t.project) this.store.setBudget(t.project.client, t.project.project, sec); }
+    } else if (what === 'set_pay') {
+      const pay = runs.parsePay(cmd.text, this.lastCurrency());
+      if (pay == null) changed = false;
+      else { t.pay = pay || null; if (t.project) this.store.setPay(t.project.client, t.project.project, pay || null); }
+    } else if (what === 'new_timer') changed = this.replaceTimer(TM.newTimer(now, name || null), now);
+    else if (what === 'load_timer' || what === 'restore_timer') {   // a saved timer (its contents), or one kept in timers\ (its file name)
+      let next = null;
+      try { next = what === 'load_timer' ? TM.cleanTimer(cmd.timer, now) : TM.readKept(this.data, cmd.file); } catch (e) { console.error('open timer', e.message); }
+      changed = !!next && this.replaceTimer(next, now);
+    } else changed = what === 'split' || what === 'end';
     if (changed) this.saveDay(now);
   }
 
-  /** Today's counter becomes `value`: the difference is saved as 'manual edit' time on the project you're on, so reports agree. */
-  setTotal(st, value) {
-    const diff = value - this.tot[st];
+  /** The timer's counter becomes `value` (Set time, or a double-click on the clock). The difference is also saved as
+   *  'manual edit' time on the timer's project, so reports agree. */
+  setTime(st, value) {
+    const t = this.timer, diff = value - t.totals[st];
     if (Math.abs(diff) < 0.05) return;
-    const [, client, project] = this.cur ? this.cur.slice(1) : this.lastProj;
-    this.store.addTime(this.day, client || NO_PROJECT, project, 'manual edit', st, diff);
-    this.tot[st] = value;
+    t.totals[st] = value;
+    const p = this.activeProject();
+    this.store.addTime(this.day, p ? p[0] : NO_PROJECT, p ? p[1] : '', 'manual edit', st, diff);
+    this.tot[st] += diff;
   }
 
-  /** Change, delete or add one of today's finished segments (i = its place in today's list). A deleted one is kept
-   *  in its splits file's "deleted" list, so nothing is lost. */
-  editSegment(what, cmd, name) {
+  /** Change, delete or add one of the timer's finished segments (i = its place in the timer's list). A deleted one is
+   *  kept in its splits file's "deleted" list, so nothing is lost. */
+  editSegment(what, cmd, name, now = Date.now() / 1000) {
+    const list = this.timer.segments, tp = this.timer.project;
     let i = parseInt(cmd.i, 10);
     if (Number.isNaN(i)) return;
     if (what === 'insert_seg') {
-      i = Math.max(0, Math.min(i, this.segs.length));
-      const near = i > 0 ? this.segs[i - 1] : this.segs[0] || null;
-      const start = near ? (i > 0 ? near.end : near.start) : '';
-      this.segs.splice(i, 0, { date: this.day, start, end: start, name: name || 'Segment', client: near ? near.client : '',
-        project: near ? near.project : '', ...Object.fromEntries(STATES.map((k) => [k, Math.round(Math.max(0, +cmd[k] || 0) * 10) / 10])) });
-    } else if (i >= 0 && i < this.segs.length) {
-      if (what === 'delete_seg') this.store.addDeleted(this.segs.splice(i, 1)[0]);
+      i = Math.max(0, Math.min(i, list.length));
+      const near = i > 0 ? list[i - 1] : list[0] || null;
+      const start = (near ? (i > 0 ? near.end : near.start) : '') || iso(now);
+      const row = TM.cleanSeg({ date: start.slice(0, 10), start, end: start, name: name || 'Segment',
+        client: near ? near.client : tp ? tp.client : '', project: near ? near.project : tp ? tp.project : '',
+        ...Object.fromEntries(STATES.map((k) => [k, Math.max(0, +cmd[k] || 0)])) });
+      list.splice(i, 0, row);
+      this.store.addSegment(row);
+    } else if (i >= 0 && i < list.length) {
+      if (what === 'delete_seg') this.store.removeSegment(list.splice(i, 1)[0]);
       else {
-        const r = this.segs[i];
+        const r = list[i], before = { ...r };
         if (name) r.name = name;
         for (const k of STATES) if (cmd[k] != null) r[k] = Math.round(Math.max(0, +cmd[k] || 0) * 10) / 10;
+        this.store.updateSegment(before, r);
       }
     } else return;
-    this.store.setDaySegments(this.day, this.segs);
+    this.tv++;
+  }
+
+  /** Rename, retime or delete a sub-split. i = its segment ('run' = the running one), j = its place ('run' = running). */
+  editSub(what, cmd, name) {
+    const t = this.timer, run = cmd.i === 'run';
+    const seg = run ? t.seg : t.segments[parseInt(cmd.i, 10)];
+    if (!seg) return;
+    const before = run ? null : JSON.parse(JSON.stringify(seg));
+    const fix = (s) => {
+      if (name) s.name = name;
+      for (const k of STATES) if (cmd[k] != null) s[k] = Math.round(Math.max(0, +cmd[k] || 0) * 10) / 10;
+    };
+    if (cmd.j === 'run') {
+      if (!seg.sub) return;
+      if (what === 'delete_sub') seg.sub = null; else fix(seg.sub);
+    } else {
+      const j = parseInt(cmd.j, 10);
+      if (!(j >= 0 && j < seg.subs.length)) return;
+      if (what === 'delete_sub') seg.subs.splice(j, 1); else fix(seg.subs[j]);
+    }
+    if (before) this.store.updateSegment(before, seg);
+    this.tv++;
   }
 
   /** Saves now (after a split or edit, at midnight and on closing). */
   saveDay(now) {
     this.savedAt = now;
-    this.flush();
+    this.flush(now);
   }
 
   readCommands(now) {
@@ -422,21 +577,27 @@ class Tracker {
 
   // ---- what the window and the Premiere panel show
   snapshot(now) {
+    const t = this.timer, tp = t.project, seg = t.seg;
     const [st, app, client, project] = this.cur || [null, '', '', ''];
     const [, lclient, lproject] = this.lastProj;
-    const auto = project || lproject || (client === '' || client === NO_PROJECT ? '' : client) || lclient;
+    const auto = (tp && (tp.project || tp.client)) || project || lproject || (client === '' || client === NO_PROJECT ? '' : client) || lclient;
+    const vals = (r) => ({ active: +r.active || 0, idle: +r.idle || 0, away: +r.away || 0 });
     return {
-      updated: now, day: this.day, state: st, reason: st ? null : this.reason, hold: this.hold, owner: this.owner, app, client, project, totals: { ...this.tot },
-      title: this.title || auto, title_custom: !!this.title, last_client: lclient,
-      segment: this.seg ? { ...this.seg } : null,
-      segments: this.segs.map((r, i) => ({ i, name: r.name, active: +r.active, idle: +r.idle, away: +r.away })).slice(-30),
-      names: this.recentNames(), display: this.settings.display(), ...this.projectView(),
+      updated: now, day: this.day, state: st, reason: st ? null : this.reason, hold: this.hold, owner: this.owner, app, client, project,
+      totals: { ...t.totals }, today: { ...this.tot }, timer_id: t.id, timer_created: t.created,
+      title: t.name || auto, title_custom: !!t.name, last_client: lclient,
+      segment: seg ? { ...seg, subs: seg.subs.map((s, j) => ({ j, name: s.name, ...vals(s) })), sub: seg.sub ? { ...seg.sub } : null } : null,
+      segments: t.segments.map((r, i) => ({ i, name: r.name, ...vals(r), subs: r.subs.map((s, j) => ({ j, name: s.name, ...vals(s) })) })).slice(-30),
+      names: this.recentNames(), display: this.settings.display(), ...this.timerView(),
     };
   }
 
   /** Writes live.json and returns the snapshot it wrote. */
   writeLive(now) { const snap = this.snapshot(now); writeJson(this.livef, snap); return snap; }
 }
+
+/** The day after 'YYYY-MM-DD'. */
+function nextDay(d) { const x = new Date(`${d}T12:00:00`); x.setDate(x.getDate() + 1); return dayOf(x.getTime() / 1000); }
 
 const numSeg = (r) => ({ ...r, active: parseFloat(r.active) || 0, idle: parseFloat(r.idle) || 0, away: parseFloat(r.away) || 0 });
 const segOut = (r) => ({ ...r, ...Object.fromEntries(STATES.map((k) => [k, num1(+r[k] || 0)])) });

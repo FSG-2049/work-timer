@@ -68,20 +68,34 @@ function runView(doc, running, comps, compare = 'average') {
   const plan = planOf(doc);
   if (!plan) return null;
   const totals = splitTotals(doc, running), pos = position(plan, doc, running), has = touched(doc, running);
+  const subs = subsOf(doc, running);
   const items = plan.map((name, i) => {
     const c = comps.get(norm(name)), comp = c ? (compare === 'best' ? c.best : c.avg) : null;
     const time = totals.get(norm(name)) || 0;
     const state = i === pos.current ? 'current' : has.has(norm(name)) ? 'done' : 'next';
     // finished: the difference; running: the difference once you're past the comparison (LiveSplit shows it when behind)
     const delta = comp == null ? null : state === 'done' ? time - comp : state === 'current' && time > comp ? time - comp : null;
-    return { i, name, time, comp, delta, state };
+    return { i, name, time, comp, delta, state, subs: subs.get(norm(name)) || [] };
   });
   // extra splits you typed that aren't in the plan still show, after the planned ones
   for (const [n, t] of totals) if (!plan.some((p) => norm(p) === n) && t > 0) {
     const label = [...(doc.days || []).flatMap((d) => d.segments || []), running || {}].find((s) => norm(s.name) === n);
-    items.push({ i: -1, name: label ? label.name : n, time: t, comp: null, delta: null, state: running && norm(running.name) === n ? 'current' : 'extra' });
+    items.push({ i: -1, name: label ? label.name : n, time: t, comp: null, delta: null, state: running && norm(running.name) === n ? 'current' : 'extra', subs: subs.get(n) || [] });
   }
   return { items, current: pos.current, next: pos.next >= 0 ? plan[pos.next] : null, done: pos.done, compare };
+}
+
+/** split name -> its sub-splits over the whole run, same names added up: [{ name, time (active), cur }]. */
+function subsOf(doc, running) {
+  const out = new Map();
+  const add = (parent, s, cur) => {
+    const m = out.get(norm(parent)) || new Map(), k = norm(s.name), v = m.get(k) || { name: s.name, time: 0, cur: false };
+    v.time += +s.active || 0; v.cur = v.cur || cur;
+    m.set(k, v); out.set(norm(parent), m);
+  };
+  for (const d of (doc && doc.days) || []) for (const s of d.segments || []) for (const x of s.subs || []) add(s.name, x, false);
+  if (running) { for (const x of running.subs || []) add(running.name, x, false); if (running.sub) add(running.name, running.sub, true); }
+  return new Map([...out].map(([k, m]) => [k, [...m.values()]]));
 }
 
 /** Should a newly seen project get the default template? Only a real project from a built-in app, never one that
@@ -113,12 +127,14 @@ function projectTime(doc, basis = 'active') {
   return t;
 }
 
-/** A duration as typed: 6h, 4:30 (h:mm), 90m, 1h 30m, 1.5, or 0 / empty to clear. Seconds, or null if unreadable. */
+/** A duration as typed: 6h, 4:30 (h:mm), 1:02:03 (h:mm:ss), 90m, 1h 30m 10s, 45s, 1.5 (hours), or 0 / empty to clear.
+ *  Seconds, or null if unreadable. */
 function parseDuration(text) {
   const t = String(text == null ? '' : text).trim().toLowerCase().replace(',', '.');
   if (!t || t === '0') return 0;
-  let m = /^(?:(\d+(?:\.\d+)?)\s*h(?:rs?|ours?)?)?\s*(?:(\d+)\s*m(?:in)?)?$/.exec(t);
-  if (m && (m[1] || m[2])) return Math.round(+(m[1] || 0) * 3600 + +(m[2] || 0) * 60);
+  let m = /^(?:(\d+(?:\.\d+)?)\s*h(?:rs?|ours?)?)?\s*(?:(\d+)\s*m(?:ins?|inutes?)?)?\s*(?:(\d+)\s*s(?:ecs?|econds?)?)?$/.exec(t);
+  if (m && (m[1] || m[2] || m[3])) return Math.round(+(m[1] || 0) * 3600 + +(m[2] || 0) * 60 + +(m[3] || 0));
+  if ((m = /^(\d+):([0-5]?\d):([0-5]?\d)$/.exec(t))) return +m[1] * 3600 + +m[2] * 60 + +m[3];
   if ((m = /^(\d+):([0-5]?\d)$/.exec(t))) return +m[1] * 3600 + +m[2] * 60;
   if (/^\d+(\.\d+)?$/.test(t)) return Math.round(+t * 3600);
   return null;

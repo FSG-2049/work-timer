@@ -80,6 +80,6 @@ test('an older app (no lease) that is counting: the panel leaves it alone', () =
   fs.writeFileSync(path.join(dir, 'live.json'), JSON.stringify({ updated: T0, state: 'active', totals: {} }));
   panel.tick(T0 + 1);
   assert.ok(!panel.tr);
-  panel.tick(T0 + 10);   // it closed (live.json went stale)
+  panel.tick(T0 + STALE + 5);   // it closed (live.json went stale)
   assert.ok(panel.tr);
 });
